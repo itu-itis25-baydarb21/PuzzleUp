@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 48 edit-mode tests that run whole games with no scene |
+| Tests | 59 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -54,6 +54,10 @@ Assets/
 │   │   ├── StudioSettings.cs     ScriptableObject with the studio's rules and prices
 │   │   ├── StudioState.cs        Money, month, published levels, last month's numbers (pure C#)
 │   │   └── StudioScreen.cs       The studio home screen; saving; running a month
+│   ├── Playtest/                 Real people playing: the log, the session, the summary
+│   │   ├── PlaytestLog.cs        CSV of attempts plus each tested level as JSON
+│   │   ├── HumanPlaytest.cs      MonoBehaviour: a person plays, is offered moves, can give up
+│   │   └── PlaytestAnalysis.cs   Turns the log into per-level HumanSummary
 │   ├── Designer/                 The in-game level editor (uGUI)
 │   │   ├── LevelDesigner.cs      The designer screen: edit, test, watch
 │   │   └── Stepper.cs            A number with minus and plus buttons
@@ -126,21 +130,23 @@ One enum covers both tile families, and their order matters:
 - `None` — empty cell
 - `Red, Blue, Green, Yellow, Purple, Pink` — base colours. `MatchSystem.IsBaseColor` relies on these being the contiguous range `Red..Pink`.
 - `RocketHorizontal, RocketVertical, TNT, ColorBomb` — power-ups
-- `Crate, Hole` — obstacles. New values are added at the end so the numbers saved in levels and scenes never shift.
+- `Crate, Hole, Crate2, Crate3, Ice` — obstacles. New values are added at the end so the numbers saved in levels and scenes never shift. `TileTypes.IsCrate`, `IsObstacle` and `Weakened` hold the shared rules.
 
 ### Obstacles
 
-| | Crate | Hole |
-|---|---|---|
-| What it is | A box sitting in a slot | A slot that is not part of the board |
-| Swapped by the player | No | No |
-| Takes part in matches | No | No |
-| Gravity | Falls like a tile | Never moves; tiles and crates fall straight past it |
-| Destroyed by | A match directly next to it (left, right, above, below), or a power-up explosion that covers it | Nothing |
-| Can be a goal | Yes — a `LevelGoal` with type `Crate` | No |
-| Spawned during play | No | No |
+| | Crate | Strong crate (`Crate2`, `Crate3`) | Ice | Hole |
+|---|---|---|---|---|
+| What it is | A box in a slot | A box that takes 2 or 3 hits | A layer **under** a tile | A slot that is not part of the board |
+| Swapped by the player | No | No | The tile on it can be | No |
+| Takes part in matches | No | No | The tile on it does | No |
+| Gravity | Falls like a tile | Falls like a tile | Never moves; tiles fall onto and off it | Never moves; tiles fall straight past it |
+| A hit | Breaks | Becomes the next weaker crate: `Crate3` → `Crate2` → `Crate` | Breaks when the tile on top is destroyed | Nothing |
+| Hit by | A match directly next to it, or an explosion that covers it | Same as a crate | Any match or explosion that destroys the tile on it | — |
+| Goal | `Crate` counts crates that break completely, of any strength | (counts once broken) | `Ice` counts broken ice | No |
 
-Where each rule lives: `MoveFinder.CanBeSwapped`, `MatchSystem.AddAdjacentCrates`, the hole skip in `GravitySystem.ApplyGravity`, the hole filter at the end of `PowerUpSystem.GetExplosionArea`, and `SpawnSystem.FillWithoutMatches` and `GameSimulation.Shuffle`, which both leave crates and holes where they are.
+Ice lives on its own layer: `BoardModel.HasIce` / `SetIce`, placed from a `LevelObstacle` of type `Ice`. A strong crate that is hit is reported in `CascadeStep.damaged` (with the weaker type it became) rather than `destroyed`; broken ice is reported in `CascadeStep.iceBroken`. `PreviewMove` counts the ice under a match as goal progress, so bots go after it, and does not count a strong crate's hit.
+
+Where each rule lives: `MoveFinder.CanBeSwapped`, `MatchSystem.AddAdjacentCrates`, the hole skip in `GravitySystem.ApplyGravity`, the hole filter at the end of `PowerUpSystem.GetExplosionArea`, `GameSimulation.ResolveStep` for crate damage and ice, and `SpawnSystem.FillWithoutMatches` and `GameSimulation.Shuffle`, which both leave crates and holes where they are.
 
 ### `BoardModel`
 A `TileType[width, height]` grid with bounds-safe accessors. `GetTile` returns `None` for out-of-range coordinates and `SetTile` silently ignores them, so systems can probe neighbours without their own bounds checks.
@@ -376,11 +382,11 @@ Holds the level being edited as a `LevelData` created in memory. On start it loa
 
 | Control | What it sets | Range |
 |---|---|---|
-| Board grid | Tap a slot to cycle it: tile → crate → hole → tile | — |
+| Board grid | Tap a slot to cycle it: tile → crate → crate ×2 → crate ×3 → ice → hole → tile | — |
 | Width, Height | Board size. Obstacles that fall outside a smaller board are dropped. | 5–10 |
 | Colours | How many of Red, Blue, Green, Yellow, Pink are in play, in that order | 3–5 |
 | Moves | Move limit | 5–50 |
-| Goals | One stepper each for the five colours (steps of 5) and for crates (steps of 1) | 0–95; crates up to the number placed |
+| Goals | One stepper each for the five colours (steps of 5), crates and ice (steps of 1) | 0–95; crates and ice up to the number placed |
 
 A goal's stepper is locked at 0 when the level cannot supply it: a colour that is switched off, or crates when none are placed. `ReadLevelFromControls` is the single place where the controls are copied into the level and these limits are applied.
 
@@ -401,6 +407,16 @@ Turns a `LevelReport` into one of five ratings, checked in this order:
 
 ### `Stepper`
 A reusable minus / value / plus control with `min`, `max` and `step`. `Changed` fires only for button presses; `SetValue` and `SetRange` from code are silent. A button that would do nothing is greyed out.
+
+### Playing it yourself
+**Play it yourself** puts the level on the board for a person, using the swipe `InputSystem`, so the player model's assumptions can be checked against real people. `HumanPlaytest` handles the session:
+
+- **Every attempt is logged** to `Playtest/attempts.csv` in `Application.persistentDataPath`: session, level, attempt number, won or lost, moves left and used, goal progress, whether extra moves were offered and bought, and time taken. The level itself is saved next to it as `level_<key>.json`, where the key is a hash of its JSON.
+- **A near miss** (the same threshold as the player model, 85% of the goal) shows "So close! Buy 5 more moves for $1?". Buying adds the moves through `GameController.AddMoves` and play continues. No money changes hands; it records the stated choice.
+- **After a loss** the person can press Play Again or **I'd stop playing here**, which logs a `gave_up` row and returns to the designer.
+- One session (one press of the button) counts as one player. A new person should start a new session.
+
+**Puzzle Up → Playtest Report** (editor menu) groups the log by level and session (`PlaytestAnalysis`), runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSV. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
 
 ## 9. Studio
 
@@ -502,9 +518,9 @@ Behaviours visible in the current code that are worth knowing before extending i
 4. **A shuffle is not animated.** The board is simply repainted in its new arrangement.
 5. **The bot comparison only appears in the Console.** The designer shows the player model's numbers, but the per-strategy bot table is still an editor menu.
 6. **The look-ahead bot is slow** compared with the others — about 16 seconds per 1,000 games on `Level_01`, against 1 to 3 seconds.
-7. **Crates fall; there is no fixed blocker.** An obstacle that stays put and stops tiles falling would need tiles to slide in diagonally underneath it, which gravity does not do.
-8. **The crate sprite is a generated placeholder**, and the board has no background, so a hole is only visible as a missing tile.
-9. **A human cannot play.** The swipe `InputSystem` component is disabled in the scene. Enabling it works, but it would compete with the bot for the same board.
+7. **Every crate falls; there is no fixed blocker.** Stone (stays put) and chains (lock a tile in place) both need tiles to slide in diagonally underneath a fixed slot, which gravity does not do. They are not built.
+8. **The crate, strong crate and ice sprites are generated placeholders**, and the board has no background, so a hole is only visible as a missing tile.
+9. **People can only play through Play it yourself.** The swipe `InputSystem` stays disabled otherwise, so it does not compete with a bot.
 10. **Speed is global.** It uses `Time.timeScale`, so anything else that runs on game time speeds up with it.
 11. **The designer's test looks at one level on its own.** It uses a fresh crowd with no frustration, so a level can test well and still lose tired players when it sits late in a hard game. Only running a month shows that.
 12. **Extra moves exist only in the headless model.** Nothing on screen offers or shows a purchase.
@@ -516,6 +532,8 @@ Behaviours visible in the current code that are worth knowing before extending i
 18. **The economy is unbalanced.** Costs are fixed while income grows with every level and every player, so after a few decent levels money stops being a constraint.
 19. **Every month's crowd is drawn the same way.** The mix of skill, patience and spending does not shift over time, and players from earlier months do not come back for new levels.
 20. **Months vary by luck.** With a few hundred players and under one in ten buying, the same level can earn noticeably more or less from one month to the next.
+21. **The player model has not been checked against real people yet.** Play it yourself and the playtest report are the tools for that; the comparison only means something with real sessions, and spending and quitting are stated choices, not real behaviour.
+22. **Human play has no automated tests.** The log format and the summary do; the screen was checked by driving it in the editor.
 
 
 ## 13. Extension points

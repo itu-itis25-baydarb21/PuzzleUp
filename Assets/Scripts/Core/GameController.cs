@@ -34,6 +34,9 @@ namespace Match3Engine.Core
         // The seed the current attempt was dealt from
         public int CurrentSeed { get; private set; }
 
+        // Counts every attempt started, so anyone watching can tell a new one has begun
+        public int AttemptsStarted { get; private set; }
+
         [Header("Level")]
         public LevelData level;
 
@@ -77,6 +80,7 @@ namespace Match3Engine.Core
         private void BeginAttempt()
         {
             CurrentSeed = seed != 0 ? seed : System.Environment.TickCount;
+            AttemptsStarted++;
             simulation = new GameSimulation(level, CurrentSeed);
         }
 
@@ -99,6 +103,17 @@ namespace Match3Engine.Core
             Progress = simulation.Progress.Clone();
             boardView.SyncVisualsWithData(GetSpriteForType);
             levelHud.Refresh(Progress);
+        }
+
+        // Extra moves after running out, as bought after a near miss. Returns false if refused.
+        public bool AddMoves(int count)
+        {
+            if (simulation == null || isBusy) return false;
+            if (!simulation.AddMoves(count)) return false;
+
+            // The board may have been shuffled, so the screen is redrawn from the simulation
+            ShowSimulationState();
+            return true;
         }
 
         // Helper method to find the right image for my tile types
@@ -174,10 +189,16 @@ namespace Match3Engine.Core
             {
                 Progress.Collect(tile.type);
             }
+            foreach (Vector2Int slot in step.iceBroken)
+            {
+                Progress.Collect(TileType.Ice);
+            }
             levelHud.Refresh(Progress);
 
             boardView.ClearTiles(step.destroyed);
             boardView.PlaceTiles(step.specials, GetSpriteForType);
+            boardView.PlaceTiles(step.damaged, GetSpriteForType);
+            boardView.ClearIce(step.iceBroken);
             yield return new WaitForSeconds(0.2f);
 
             boardView.DropTiles(step.falls);

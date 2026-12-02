@@ -60,7 +60,7 @@ namespace Match3Engine.Systems
         // Colours and power-ups can be swapped. Empty slots, crates and holes cannot.
         private static bool CanBeSwapped(TileType type)
         {
-            return type != TileType.None && type != TileType.Crate && type != TileType.Hole;
+            return type != TileType.None && !TileTypes.IsObstacle(type);
         }
 
         // Every valid swap on the board, each listed once

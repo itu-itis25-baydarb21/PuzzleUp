@@ -7,6 +7,7 @@ using UnityEngine;
 using Match3Engine.AI;
 using Match3Engine.Core;
 using Match3Engine.Players;
+using Match3Engine.Playtest;
 using Match3Engine.Studio;
 using Match3Engine.View;
 
@@ -22,6 +23,7 @@ namespace Match3Engine.Designer
         [SerializeField] private WatchControls watchControls;
         [SerializeField] private PlayerModelSettings playerModel;
         [SerializeField] private StudioScreen studio;
+        [SerializeField] private HumanPlaytest playtest;
 
         [Header("Screens")]
         [SerializeField] private GameObject designerScreen;
@@ -58,6 +60,7 @@ namespace Match3Engine.Designer
         [SerializeField] private UnityEngine.UI.Button publishButton;
         [SerializeField] private TMP_Text publishButtonLabel;
         [SerializeField] private UnityEngine.UI.Button studioButton;
+        [SerializeField] private UnityEngine.UI.Button playButton;
 
         // The colours a level can use, in the order they are switched on
         private static readonly TileType[] palette =
@@ -107,6 +110,7 @@ namespace Match3Engine.Designer
             backButton.onClick.AddListener(Show);
             publishButton.onClick.AddListener(PublishLevel);
             studioButton.onClick.AddListener(BackToStudio);
+            playButton.onClick.AddListener(PlayLevel);
 
             testButtonLabel.text = "Test level\n" + Dollars(studio.Rules.testCost);
             publishButtonLabel.text = "Publish\n" + Dollars(studio.Rules.publishCost);
@@ -140,7 +144,7 @@ namespace Match3Engine.Designer
             {
                 foreach (LevelObstacle obstacle in level.obstacles)
                 {
-                    if (obstacle.type == TileType.Crate || obstacle.type == TileType.Hole)
+                    if (TileTypes.IsObstacle(obstacle.type) || obstacle.type == TileType.Ice)
                         obstacles[obstacle.position] = obstacle.type;
                 }
             }
@@ -221,11 +225,13 @@ namespace Match3Engine.Designer
             foreach (Vector2Int position in outside) obstacles.Remove(position);
 
             int crateCount = 0;
+            int iceCount = 0;
             List<LevelObstacle> obstacleList = new List<LevelObstacle>();
             foreach (KeyValuePair<Vector2Int, TileType> obstacle in obstacles)
             {
                 obstacleList.Add(new LevelObstacle { position = obstacle.Key, type = obstacle.Value });
-                if (obstacle.Value == TileType.Crate) crateCount++;
+                if (TileTypes.IsCrate(obstacle.Value)) crateCount++;
+                if (obstacle.Value == TileType.Ice) iceCount++;
             }
             level.obstacles = obstacleList.ToArray();
 
@@ -236,6 +242,7 @@ namespace Match3Engine.Designer
                 TileType type = goalTypes[i];
 
                 if (type == TileType.Crate) goalSteppers[i].SetRange(0, crateCount);
+                else if (type == TileType.Ice) goalSteppers[i].SetRange(0, iceCount);
                 else goalSteppers[i].SetRange(0, System.Array.IndexOf(level.availableTileTypes, type) >= 0 ? maxColourGoal : 0);
 
                 if (goalSteppers[i].Value > 0) goals.Add(new LevelGoal { type = type, amount = goalSteppers[i].Value });
@@ -276,13 +283,21 @@ namespace Match3Engine.Designer
             }
         }
 
-        // Tapping a slot goes round: tile, crate, hole, and back to tile
+        // What a slot can be, in the order tapping goes through them. None is a plain tile.
+        private static readonly TileType[] cellCycle =
+        {
+            TileType.None, TileType.Crate, TileType.Crate2, TileType.Crate3, TileType.Ice, TileType.Hole
+        };
+
+        // Tapping a slot moves it to the next kind, and back round to a plain tile
         private void CycleCell(Vector2Int position, UnityEngine.UI.Button cell)
         {
             TileType current;
-            if (!obstacles.TryGetValue(position, out current)) obstacles[position] = TileType.Crate;
-            else if (current == TileType.Crate) obstacles[position] = TileType.Hole;
-            else obstacles.Remove(position);
+            obstacles.TryGetValue(position, out current);
+
+            TileType next = cellCycle[(System.Array.IndexOf(cellCycle, current) + 1) % cellCycle.Length];
+            if (next == TileType.None) obstacles.Remove(position);
+            else obstacles[position] = next;
 
             ShowCell(position, cell);
             OnLevelEdited();
@@ -293,9 +308,9 @@ namespace Match3Engine.Designer
             TileType type;
             obstacles.TryGetValue(position, out type);
 
-            if (type == TileType.Crate)
+            if (TileTypes.IsCrate(type) || type == TileType.Ice)
             {
-                cell.image.sprite = gameController.GetSpriteForType(TileType.Crate);
+                cell.image.sprite = gameController.GetSpriteForType(type);
                 cell.image.type = UnityEngine.UI.Image.Type.Simple;
                 cell.image.color = Color.white;
             }
@@ -413,6 +428,18 @@ namespace Match3Engine.Designer
             designerScreen.SetActive(false);
         }
 
+        // A real person plays the level, and every attempt goes into the playtest log
+        private void PlayLevel()
+        {
+            if (!HasGoal()) return;
+
+            StopTest();
+            botPlayer.enabled = false;
+            playtest.Begin(level);
+
+            designerScreen.SetActive(false);
+        }
+
         // ---------- Studio ----------
 
         private void PublishLevel()
@@ -455,6 +482,7 @@ namespace Match3Engine.Designer
         public void Show()
         {
             botPlayer.enabled = false;
+            playtest.End();
             designerScreen.SetActive(true);
 
             // The grid is sized from its area, which only has a size once the screen is showing

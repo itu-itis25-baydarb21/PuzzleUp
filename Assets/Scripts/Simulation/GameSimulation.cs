@@ -44,8 +44,15 @@ namespace Match3Engine.Simulation
 
             foreach (LevelObstacle obstacle in levelData.obstacles)
             {
+                // Ice goes on the layer under the tiles; the slot still gets a random tile
+                if (obstacle.type == TileType.Ice)
+                {
+                    Board.SetIce(obstacle.position.x, obstacle.position.y, true);
+                    continue;
+                }
+
                 // Anything else in this list is ignored; slots off the board are ignored by SetTile
-                if (obstacle.type != TileType.Crate && obstacle.type != TileType.Hole) continue;
+                if (!TileTypes.IsObstacle(obstacle.type)) continue;
 
                 Board.SetTile(obstacle.position.x, obstacle.position.y, obstacle.type);
             }
@@ -80,8 +87,13 @@ namespace Match3Engine.Simulation
             BoardModel boardCopy = new BoardModel(Board.Width, Board.Height);
 
             for (int x = 0; x < Board.Width; x++)
+            {
                 for (int y = 0; y < Board.Height; y++)
+                {
                     boardCopy.SetTile(x, y, Board.GetTile(x, y));
+                    boardCopy.SetIce(x, y, Board.HasIce(x, y));
+                }
+            }
 
             return new GameSimulation(level, seed, boardCopy, Progress.Clone());
         }
@@ -105,7 +117,13 @@ namespace Match3Engine.Simulation
 
             foreach (Vector2Int pos in toDestroy.matchedTiles)
             {
-                destroyedPerType[(int)Board.GetTile(pos.x, pos.y)]++;
+                TileType type = Board.GetTile(pos.x, pos.y);
+
+                // A strong crate only gets weaker, so it does nothing for a goal yet
+                if (type == TileType.Crate2 || type == TileType.Crate3) continue;
+
+                destroyedPerType[(int)type]++;
+                if (Board.HasIce(pos.x, pos.y)) destroyedPerType[(int)TileType.Ice]++;
             }
 
             for (int type = 0; type < destroyedPerType.Length; type++)
@@ -208,12 +226,31 @@ namespace Match3Engine.Simulation
             CascadeStep step = new CascadeStep();
 
             // Recording what is about to be destroyed, before the types are wiped
+            List<Vector2Int> hitCrates = new List<Vector2Int>();
             foreach (Vector2Int pos in result.matchedTiles)
             {
                 TileType type = Board.GetTile(pos.x, pos.y);
+
+                // A strong crate survives the hit as a weaker crate
+                if (type == TileType.Crate2 || type == TileType.Crate3)
+                {
+                    hitCrates.Add(pos);
+                    continue;
+                }
+
                 step.destroyed.Add(new PlacedTile(pos, type));
                 Progress.Collect(type);
+
+                // Clearing a tile also cracks the ice under it
+                if (Board.HasIce(pos.x, pos.y))
+                {
+                    Board.SetIce(pos.x, pos.y, false);
+                    step.iceBroken.Add(pos);
+                    Progress.Collect(TileType.Ice);
+                }
             }
+
+            foreach (Vector2Int pos in hitCrates) result.matchedTiles.Remove(pos);
 
             foreach (var special in result.specialsToCreate)
             {
@@ -221,6 +258,13 @@ namespace Match3Engine.Simulation
             }
 
             Run(new DestroyCommand(Board, result));
+
+            foreach (Vector2Int pos in hitCrates)
+            {
+                TileType weaker = TileTypes.Weakened(Board.GetTile(pos.x, pos.y));
+                Board.SetTile(pos.x, pos.y, weaker);
+                step.damaged.Add(new PlacedTile(pos, weaker));
+            }
 
             Run(new GravityCommand(gravitySystem));
             step.falls.AddRange(gravitySystem.LastMoves);
@@ -262,7 +306,7 @@ namespace Match3Engine.Simulation
                 for (int y = 0; y < Board.Height; y++)
                 {
                     TileType type = Board.GetTile(x, y);
-                    if (type == TileType.Crate || type == TileType.Hole) continue;
+                    if (TileTypes.IsObstacle(type)) continue;
 
                     slots.Add(new Vector2Int(x, y));
                     tiles.Add(type);

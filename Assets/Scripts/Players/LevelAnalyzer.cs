@@ -21,6 +21,9 @@ namespace Match3Engine.Players
         public int purchases;
         public float revenue;
 
+        // Times extra moves were offered after a near miss, bought or not
+        public int nearMissOffers;
+
         public int failedAttempts;
         public int nearMisses;
 
@@ -35,6 +38,9 @@ namespace Match3Engine.Players
 
         // Share of failed attempts that were close enough to offer extra moves
         public float NearMissShare => failedAttempts > 0 ? (float)nearMisses / failedAttempts : 0f;
+
+        // Share of offers that were taken
+        public float BuyRate => nearMissOffers > 0 ? (float)purchases / nearMissOffers : 0f;
 
         public float AverageAttemptsToPass => passed > 0 ? (float)attemptsByPassers / passed : 0f;
         public float RevenuePer100Players => players > 0 ? revenue * 100f / players : 0f;
@@ -137,9 +143,12 @@ namespace Match3Engine.Players
                 int purchasesThisAttempt = 0;
                 while (game.Progress.State == LevelState.Lost
                     && game.Progress.GoalProgress >= settings.nearMissProgress
-                    && purchasesThisAttempt < settings.maxPurchasesPerAttempt
-                    && decisions.NextDouble() < settings.BuyChance(player.spender))
+                    && purchasesThisAttempt < settings.maxPurchasesPerAttempt)
                 {
+                    // Extra moves are offered; whether they are bought depends on the player
+                    report.nearMissOffers++;
+                    if (decisions.NextDouble() >= settings.BuyChance(player.spender)) break;
+
                     purchasesThisAttempt++;
                     report.purchases++;
                     report.revenue += settings.extraMovesPrice;

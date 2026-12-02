@@ -18,6 +18,9 @@ namespace Match3Engine.View
         private BoardModel dataModel;
         private GameObject boardMask;
 
+        // One sprite per slot for the ice layer, drawn behind the tiles
+        private SpriteRenderer[,] iceViews;
+
         public void InitializeBoard(BoardModel model)
         {
             // Clearing out the tiles and mask of the level that was shown before, if any
@@ -26,9 +29,14 @@ namespace Match3Engine.View
                 foreach (TileView oldView in tileViews) Destroy(oldView.gameObject);
             }
             if (boardMask != null) Destroy(boardMask);
+            if (iceViews != null)
+            {
+                foreach (SpriteRenderer oldIce in iceViews) Destroy(oldIce.gameObject);
+            }
 
             dataModel = model;
             tileViews = new TileView[model.Width, model.Height];
+            iceViews = new SpriteRenderer[model.Width, model.Height];
 
             CreateBoardMask(model.Width, model.Height);
 
@@ -103,6 +111,12 @@ namespace Match3Engine.View
         }
 
         // Destroyed tiles just lose their sprite. Their views stay in the grid to be reused.
+        // Ice that broke simply disappears
+        public void ClearIce(List<Vector2Int> slots)
+        {
+            foreach (Vector2Int slot in slots) iceViews[slot.x, slot.y].enabled = false;
+        }
+
         public void ClearTiles(List<PlacedTile> destroyedTiles)
         {
             foreach (PlacedTile destroyed in destroyedTiles)
@@ -151,9 +165,37 @@ namespace Match3Engine.View
                     // Updating each visual tile to match my data grid
                     tileViews[x, y].UpdateVisuals(currentType, targetSprite);
                     tileViews[x, y].MoveToPosition(new Vector2(x, y));
+
+                    ShowIce(x, y, getSpriteFunc(TileType.Ice));
                 }
             }
         }
+        private void ShowIce(int x, int y, Sprite iceSprite)
+        {
+            SpriteRenderer iceView = iceViews[x, y];
+
+            if (iceView == null)
+            {
+                GameObject iceObject = new GameObject("Ice " + x + "," + y);
+                iceObject.transform.SetParent(boardParent, false);
+                iceObject.transform.position = new Vector3(x, y, 0.1f);
+
+                iceView = iceObject.AddComponent<SpriteRenderer>();
+                iceView.sortingOrder = -1;
+                iceViews[x, y] = iceView;
+            }
+
+            iceView.sprite = iceSprite;
+            iceView.enabled = iceSprite != null && dataModel.HasIce(x, y);
+
+            // Sized to fill the slot whatever the sprite's own size
+            if (iceSprite != null)
+            {
+                Vector3 size = iceSprite.bounds.size;
+                iceView.transform.localScale = new Vector3(1f / size.x, 1f / size.y, 1f);
+            }
+        }
+
         public void CenterAndScaleCamera(int width, int height)
         {
             Camera mainCam = Camera.main;

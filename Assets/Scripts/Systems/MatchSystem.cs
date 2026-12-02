@@ -199,7 +199,7 @@ namespace Match3Engine.Systems
                 {
                     Vector2Int beside = pos + direction;
 
-                    if (board.GetTile(beside.x, beside.y) == TileType.Crate)
+                    if (TileTypes.IsCrate(board.GetTile(beside.x, beside.y)))
                     {
                         if (crates == null) crates = new List<Vector2Int>();
                         crates.Add(beside);

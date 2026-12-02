@@ -55,7 +55,7 @@ namespace Match3Engine.Systems
                 for (int y = 0; y < board.Height; y++)
                 {
                     TileType current = board.GetTile(x, y);
-                    if (current == TileType.Crate || current == TileType.Hole) continue;
+                    if (TileTypes.IsObstacle(current)) continue;
 
                     candidates.Clear();
 
