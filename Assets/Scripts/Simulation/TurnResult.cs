@@ -21,11 +21,20 @@ namespace Match3Engine.Simulation
     // One round of destroy -> fall -> refill. A turn has one of these per cascade.
     public class CascadeStep
     {
+        // Power-ups that fired this step, where they stood. Only the first step of a move has these.
+        public List<PlacedTile> activated = new List<PlacedTile>();
+
         // What was destroyed, with the type each tile had
         public List<PlacedTile> destroyed = new List<PlacedTile>();
 
         // Power-ups created in place of a destroyed tile
         public List<PlacedTile> specials = new List<PlacedTile>();
+
+        // Strong crates that were hit but not broken, with the weaker crate they became
+        public List<PlacedTile> damaged = new List<PlacedTile>();
+
+        // Slots whose ice broke
+        public List<Vector2Int> iceBroken = new List<Vector2Int>();
 
         // Surviving tiles falling into the gaps, in the order they happened
         public List<TileMove> falls = new List<TileMove>();

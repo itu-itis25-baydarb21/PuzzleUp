@@ -25,6 +25,9 @@ namespace Match3Engine.Simulation
         // Scratch space for PreviewMove, one counter per tile type
         private int[] destroyedPerType = new int[System.Enum.GetValues(typeof(TileType)).Length];
 
+        // The power-ups that fired in the last FindDestruction
+        private List<PlacedTile> lastActivated = new List<PlacedTile>();
+
         private const int maxShuffleAttempts = 50;
         private static readonly Vector2Int noSwap = new Vector2Int(-1, -1);
 
@@ -44,8 +47,15 @@ namespace Match3Engine.Simulation
 
             foreach (LevelObstacle obstacle in levelData.obstacles)
             {
+                // Ice goes on the layer under the tiles; the slot still gets a random tile
+                if (obstacle.type == TileType.Ice)
+                {
+                    Board.SetIce(obstacle.position.x, obstacle.position.y, true);
+                    continue;
+                }
+
                 // Anything else in this list is ignored; slots off the board are ignored by SetTile
-                if (obstacle.type != TileType.Crate && obstacle.type != TileType.Hole) continue;
+                if (!TileTypes.IsObstacle(obstacle.type)) continue;
 
                 Board.SetTile(obstacle.position.x, obstacle.position.y, obstacle.type);
             }
@@ -80,8 +90,13 @@ namespace Match3Engine.Simulation
             BoardModel boardCopy = new BoardModel(Board.Width, Board.Height);
 
             for (int x = 0; x < Board.Width; x++)
+            {
                 for (int y = 0; y < Board.Height; y++)
+                {
                     boardCopy.SetTile(x, y, Board.GetTile(x, y));
+                    boardCopy.SetIce(x, y, Board.HasIce(x, y));
+                }
+            }
 
             return new GameSimulation(level, seed, boardCopy, Progress.Clone());
         }
@@ -105,7 +120,13 @@ namespace Match3Engine.Simulation
 
             foreach (Vector2Int pos in toDestroy.matchedTiles)
             {
-                destroyedPerType[(int)Board.GetTile(pos.x, pos.y)]++;
+                TileType type = Board.GetTile(pos.x, pos.y);
+
+                // A strong crate only gets weaker, so it does nothing for a goal yet
+                if (type == TileType.Crate2 || type == TileType.Crate3) continue;
+
+                destroyedPerType[(int)type]++;
+                if (Board.HasIce(pos.x, pos.y)) destroyedPerType[(int)TileType.Ice]++;
             }
 
             for (int type = 0; type < destroyedPerType.Length; type++)
@@ -126,20 +147,42 @@ namespace Match3Engine.Simulation
         }
 
         // What gets destroyed first once the two tiles have been swapped on the board
+        // Also fills lastActivated with the power-ups that fire
         private MatchResult FindDestruction(Vector2Int posA, Vector2Int posB)
         {
+            lastActivated.Clear();
+
             TileType typeAtA = Board.GetTile(posA.x, posA.y);
             TileType typeAtB = Board.GetTile(posB.x, posB.y);
 
             bool isPowerUpA = powerUpSystem.IsPowerUp(typeAtA);
             bool isPowerUpB = powerUpSystem.IsPowerUp(typeAtB);
 
+            // A tap: the power-up fires on its own. A colour ball with nothing swapped into it
+            // takes the colour there is most of.
+            if (posA == posB && isPowerUpA)
+            {
+                MatchResult tapped = new MatchResult();
+                TileType target = typeAtA == TileType.ColorBomb ? MostCommonColour() : TileType.None;
+                tapped.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, target));
+                lastActivated.Add(new PlacedTile(posA, typeAtA));
+                return tapped;
+            }
+
             if (isPowerUpA || isPowerUpB)
             {
                 MatchResult explosion = new MatchResult();
 
-                if (isPowerUpA) explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, typeAtB));
-                if (isPowerUpB) explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posB, typeAtB, typeAtA));
+                if (isPowerUpA)
+                {
+                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, typeAtB));
+                    lastActivated.Add(new PlacedTile(posA, typeAtA));
+                }
+                if (isPowerUpB)
+                {
+                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posB, typeAtB, typeAtA));
+                    lastActivated.Add(new PlacedTile(posB, typeAtB));
+                }
 
                 return explosion;
             }
@@ -151,6 +194,30 @@ namespace Match3Engine.Simulation
         public bool IsValidMove(Vector2Int a, Vector2Int b)
         {
             return Progress.State == LevelState.Playing && moveFinder.IsValidMove(a, b);
+        }
+
+        // The base colour with the most tiles on the board; the lowest one wins a tie
+        public TileType MostCommonColour()
+        {
+            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
+
+            for (int x = 0; x < Board.Width; x++)
+                for (int y = 0; y < Board.Height; y++)
+                    destroyedPerType[(int)Board.GetTile(x, y)]++;
+
+            TileType best = TileType.None;
+            int bestCount = 0;
+            for (TileType colour = TileType.Red; colour <= TileType.Pink; colour++)
+            {
+                if (destroyedPerType[(int)colour] > bestCount)
+                {
+                    best = colour;
+                    bestCount = destroyedPerType[(int)colour];
+                }
+            }
+
+            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
+            return best;
         }
 
         public List<Move> GetValidMoves()
@@ -172,6 +239,7 @@ namespace Match3Engine.Simulation
             Run(new SwapCommand(Board, posA, posB));
 
             MatchResult toDestroy = FindDestruction(posA, posB);
+            List<PlacedTile> fired = new List<PlacedTile>(lastActivated);
 
             // Keep resolving until a full pass finds nothing left to match
             while (toDestroy.matchedTiles.Count > 0)
@@ -179,6 +247,9 @@ namespace Match3Engine.Simulation
                 turn.steps.Add(ResolveStep(toDestroy));
                 toDestroy = matchSystem.FindMatches(noSwap, noSwap);
             }
+
+            // The view shows the power-ups' own effects at the start of the first step
+            if (turn.steps.Count > 0) turn.steps[0].activated.AddRange(fired);
 
             Progress.Evaluate();
 
@@ -208,12 +279,31 @@ namespace Match3Engine.Simulation
             CascadeStep step = new CascadeStep();
 
             // Recording what is about to be destroyed, before the types are wiped
+            List<Vector2Int> hitCrates = new List<Vector2Int>();
             foreach (Vector2Int pos in result.matchedTiles)
             {
                 TileType type = Board.GetTile(pos.x, pos.y);
+
+                // A strong crate survives the hit as a weaker crate
+                if (type == TileType.Crate2 || type == TileType.Crate3)
+                {
+                    hitCrates.Add(pos);
+                    continue;
+                }
+
                 step.destroyed.Add(new PlacedTile(pos, type));
                 Progress.Collect(type);
+
+                // Clearing a tile also cracks the ice under it
+                if (Board.HasIce(pos.x, pos.y))
+                {
+                    Board.SetIce(pos.x, pos.y, false);
+                    step.iceBroken.Add(pos);
+                    Progress.Collect(TileType.Ice);
+                }
             }
+
+            foreach (Vector2Int pos in hitCrates) result.matchedTiles.Remove(pos);
 
             foreach (var special in result.specialsToCreate)
             {
@@ -221,6 +311,13 @@ namespace Match3Engine.Simulation
             }
 
             Run(new DestroyCommand(Board, result));
+
+            foreach (Vector2Int pos in hitCrates)
+            {
+                TileType weaker = TileTypes.Weakened(Board.GetTile(pos.x, pos.y));
+                Board.SetTile(pos.x, pos.y, weaker);
+                step.damaged.Add(new PlacedTile(pos, weaker));
+            }
 
             Run(new GravityCommand(gravitySystem));
             step.falls.AddRange(gravitySystem.LastMoves);
@@ -262,7 +359,7 @@ namespace Match3Engine.Simulation
                 for (int y = 0; y < Board.Height; y++)
                 {
                     TileType type = Board.GetTile(x, y);
-                    if (type == TileType.Crate || type == TileType.Hole) continue;
+                    if (TileTypes.IsObstacle(type)) continue;
 
                     slots.Add(new Vector2Int(x, y));
                     tiles.Add(type);

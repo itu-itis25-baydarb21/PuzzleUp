@@ -145,8 +145,10 @@ namespace Match3Engine.Systems
                 }
                 else if (count == 4)
                 {
-                    if (width == 4) specialType = TileType.RocketHorizontal;
-                    else if (height == 4) specialType = TileType.RocketVertical;
+                    // As in Candy Crush and Royal Match, the rocket points across the match:
+                    // four in a row make a rocket that clears a column, four in a column one that clears a row
+                    if (width == 4) specialType = TileType.RocketVertical;
+                    else if (height == 4) specialType = TileType.RocketHorizontal;
                 }
 
                 if (specialType != TileType.None)
@@ -199,7 +201,7 @@ namespace Match3Engine.Systems
                 {
                     Vector2Int beside = pos + direction;
 
-                    if (board.GetTile(beside.x, beside.y) == TileType.Crate)
+                    if (TileTypes.IsCrate(board.GetTile(beside.x, beside.y)))
                     {
                         if (crates == null) crates = new List<Vector2Int>();
                         crates.Add(beside);

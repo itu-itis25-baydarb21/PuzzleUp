@@ -1,0 +1,115 @@
+using System.Collections.Generic;
+
+namespace Match3Engine.Playtest
+{
+    // What real people did on one level, in the same terms as the player model's LevelReport
+    public class HumanSummary
+    {
+        public string levelKey;
+        public string levelDescription;
+
+        // Each session counts as one player
+        public int players;
+
+        public int passed;
+        public int passedOnFirstAttempt;
+        public int attemptsByPassers;
+
+        // Players who said they would stop playing, and players who simply left without
+        // either winning or saying so (the test ended, not the player's patience)
+        public int gaveUp;
+        public int unfinished;
+
+        public int attempts;
+        public int failedAttempts;
+        public int nearMisses;
+        public int offers;
+        public int purchases;
+
+        public float FirstAttemptPassRate => players > 0 ? (float)passedOnFirstAttempt / players : 0f;
+        public float PassRate => players > 0 ? (float)passed / players : 0f;
+        public float GiveUpRate => players > 0 ? (float)gaveUp / players : 0f;
+        public float AverageAttemptsToPass => passed > 0 ? (float)attemptsByPassers / passed : 0f;
+        public float NearMissShare => failedAttempts > 0 ? (float)nearMisses / failedAttempts : 0f;
+        public float BuyRate => offers > 0 ? (float)purchases / offers : 0f;
+    }
+
+    public static class PlaytestAnalysis
+    {
+        // Groups the log by level, then by session, and counts what happened
+        public static List<HumanSummary> Summarize(List<PlaytestRecord> records, float nearMissProgress)
+        {
+            Dictionary<string, HumanSummary> byLevel = new Dictionary<string, HumanSummary>();
+            Dictionary<string, List<PlaytestRecord>> bySession = new Dictionary<string, List<PlaytestRecord>>();
+            List<string> order = new List<string>();
+
+            foreach (PlaytestRecord record in records)
+            {
+                string sessionKey = record.levelKey + "|" + record.session;
+                List<PlaytestRecord> session;
+                if (!bySession.TryGetValue(sessionKey, out session))
+                {
+                    session = new List<PlaytestRecord>();
+                    bySession[sessionKey] = session;
+                    order.Add(sessionKey);
+                }
+                session.Add(record);
+            }
+
+            List<HumanSummary> summaries = new List<HumanSummary>();
+
+            foreach (string sessionKey in order)
+            {
+                List<PlaytestRecord> session = bySession[sessionKey];
+                PlaytestRecord first = session[0];
+
+                HumanSummary summary;
+                if (!byLevel.TryGetValue(first.levelKey, out summary))
+                {
+                    summary = new HumanSummary { levelKey = first.levelKey, levelDescription = first.levelDescription };
+                    byLevel[first.levelKey] = summary;
+                    summaries.Add(summary);
+                }
+
+                summary.players++;
+
+                int wonOnAttempt = 0;
+                bool gaveUp = false;
+
+                foreach (PlaytestRecord record in session)
+                {
+                    if (record.outcome == "gave_up")
+                    {
+                        gaveUp = true;
+                        continue;
+                    }
+
+                    summary.attempts++;
+                    if (record.offered) summary.offers++;
+                    if (record.bought) summary.purchases++;
+
+                    if (record.outcome == "won")
+                    {
+                        if (wonOnAttempt == 0) wonOnAttempt = record.attempt;
+                    }
+                    else
+                    {
+                        summary.failedAttempts++;
+                        if (record.goalProgress >= nearMissProgress) summary.nearMisses++;
+                    }
+                }
+
+                if (wonOnAttempt > 0)
+                {
+                    summary.passed++;
+                    summary.attemptsByPassers += wonOnAttempt;
+                    if (wonOnAttempt == 1) summary.passedOnFirstAttempt++;
+                }
+                else if (gaveUp) summary.gaveUp++;
+                else summary.unfinished++;
+            }
+
+            return summaries;
+        }
+    }
+}

@@ -46,6 +46,16 @@ namespace Match3Engine.View
             HighlightSpeed(botPlayer.Speed);
         }
 
+        // A person is playing instead of a bot: speed and skip mean nothing, so they are hidden
+        public void SetHumanMode(bool human)
+        {
+            foreach (UnityEngine.UI.Button button in speedButtons) button.gameObject.SetActive(!human);
+            skipButton.gameObject.SetActive(!human);
+
+            if (human) botLabel.text = "You are playing. Swipe to swap tiles.";
+            else Refresh();
+        }
+
         private void SelectSpeed(float speed)
         {
             botPlayer.SetSpeed(speed);

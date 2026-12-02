@@ -9,6 +9,9 @@ namespace Match3Engine.Core
         // This 2D array holds the tile types and board state
         private TileType[,] grid;
 
+        // A second layer under the tiles: which slots have ice
+        private bool[,] ice;
+
         public BoardModel(int width, int height)
         {
             Width = width;
@@ -16,6 +19,7 @@ namespace Match3Engine.Core
 
             // Initialize the grid based on the given dimensions
             grid = new TileType[width, height];
+            ice = new bool[width, height];
 
             InitializeEmptyBoard();
         }
@@ -46,6 +50,17 @@ namespace Match3Engine.Core
         {
             if (IsValidPosition(x, y))
                 grid[x, y] = type;
+        }
+
+        public bool HasIce(int x, int y)
+        {
+            return IsValidPosition(x, y) && ice[x, y];
+        }
+
+        public void SetIce(int x, int y, bool hasIce)
+        {
+            if (IsValidPosition(x, y))
+                ice[x, y] = hasIce;
         }
 
         // Checking bounds to prevent out of range exceptions during cascades or swaps
