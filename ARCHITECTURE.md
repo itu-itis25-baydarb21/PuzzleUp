@@ -205,7 +205,7 @@ flowchart TD
 
 The swap positions are only passed to `FindMatches` on the first pass; later passes use `(-1, -1)` so that power-ups created by chain reactions are placed by shape rather than by player touch.
 
-A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Each step lists `destroyed` (position and the type it had), `specials` (power-ups created), `falls` (`TileMove { from, to }`) and `spawns` (position and type).
+A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Each step lists `activated` (power-ups that fired), `destroyed` (position and the type it had), `specials` (power-ups created), `damaged` (strong crates hit), `iceBroken`, `chainsBroken`, and `refill`: every fall, diagonal slide and new tile in the order they happened.
 
 **Starting board.** `SpawnSystem.FillWithoutMatches` never places a third tile in a row, and the fill is repeated until `MoveFinder` finds at least one move.
 
