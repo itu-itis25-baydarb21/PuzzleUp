@@ -14,6 +14,9 @@ namespace Match3Engine.Systems
 
         private float swipeThreshold = 0.5f;
 
+        // A press and release closer together than this, in tiles, is a tap
+        private float tapThreshold = 0.25f;
+
         private void Update()
         {
             // I'm checking for mouse clicks first for editor testing
@@ -51,6 +54,14 @@ namespace Match3Engine.Systems
         private void CalculateSwipe()
         {
             Vector2 swipeDelta = endTouchPosition - startTouchPosition;
+
+            // Barely moved: that is a tap, which fires a power-up where it stands
+            if (swipeDelta.magnitude <= tapThreshold)
+            {
+                Vector2Int tapped = new Vector2Int(Mathf.RoundToInt(startTouchPosition.x), Mathf.RoundToInt(startTouchPosition.y));
+                gameController.ProcessPlayerSwap(tapped, tapped);
+                return;
+            }
 
             // Did I swipe far enough?
             if (swipeDelta.magnitude > swipeThreshold)

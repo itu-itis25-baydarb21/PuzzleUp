@@ -21,6 +21,9 @@ namespace Match3Engine.Simulation
     // One round of destroy -> fall -> refill. A turn has one of these per cascade.
     public class CascadeStep
     {
+        // Power-ups that fired this step, where they stood. Only the first step of a move has these.
+        public List<PlacedTile> activated = new List<PlacedTile>();
+
         // What was destroyed, with the type each tile had
         public List<PlacedTile> destroyed = new List<PlacedTile>();
 

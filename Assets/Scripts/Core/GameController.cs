@@ -2,6 +2,7 @@ using Match3Engine.Simulation;
 using Match3Engine.View;
 using UnityEngine;
 using System.Collections;
+using System.Collections.Generic;
 
 namespace Match3Engine.Core
 {
@@ -46,6 +47,9 @@ namespace Match3Engine.Core
         [Header("View References")]
         public BoardView boardView;
         public LevelHud levelHud;
+
+        [Tooltip("Particles, power-up effects and shake. Optional: the game plays without it.")]
+        public BoardEffects effects;
         public TileSpriteMapping[] tileSprites;
 
         private void Start()
@@ -56,6 +60,7 @@ namespace Match3Engine.Core
                 return;
             }
 
+            levelHud.Bind(GetSpriteForType);
             StartLevel(level);
         }
 
@@ -71,6 +76,7 @@ namespace Match3Engine.Core
             BeginAttempt();
 
             boardView.InitializeBoard(simulation.Board);
+            if (effects != null) effects.ResetCamera();
             boardView.CenterAndScaleCamera(level.width, level.height);
 
             ShowSimulationState();
@@ -136,6 +142,9 @@ namespace Match3Engine.Core
             if (isBusy) return;
             if (!simulation.Board.IsValidPosition(posA.x, posA.y) || !simulation.Board.IsValidPosition(posB.x, posB.y)) return;
 
+            // A tap only means something on a power-up; anywhere else it is ignored without any animation
+            if (posA == posB && !simulation.IsValidMove(posA, posB)) return;
+
             // Starting my timeline routine so animations have time to play
             StartCoroutine(PlayTurnRoutine(posA, posB));
         }
@@ -147,8 +156,13 @@ namespace Match3Engine.Core
             // The simulation resolves the whole move right now. Everything after this is animation.
             TurnResult turn = simulation.PlayMove(posA, posB);
 
-            boardView.SwapVisuals(posA, posB);
-            yield return new WaitForSeconds(0.25f);
+            // A tap fires on the spot; only a real swap has tiles to slide
+            bool tap = posA == posB;
+            if (!tap)
+            {
+                boardView.SwapVisuals(posA, posB);
+                yield return new WaitForSeconds(0.25f);
+            }
 
             if (!turn.valid)
             {
@@ -179,12 +193,27 @@ namespace Match3Engine.Core
             Progress.Evaluate();
             levelHud.Refresh(Progress);
 
+            if (Progress.State == LevelState.Won && effects != null)
+                effects.Celebrate(new Vector2((simulation.Board.Width - 1) / 2f, (simulation.Board.Height - 1) / 2f));
+
             isBusy = false;
         }
 
         // Shows one cascade: tiles disappear, then the survivors and the new tiles fall together
         private IEnumerator PlayStepRoutine(CascadeStep step)
         {
+            // Power-ups go off first, each with its own effect, a beat before the tiles pop
+            if (step.activated.Count > 0 && effects != null)
+            {
+                List<Vector2> targets = new List<Vector2>();
+                foreach (PlacedTile tile in step.destroyed) targets.Add(tile.position);
+
+                foreach (PlacedTile powerUp in step.activated)
+                    effects.PowerUp(powerUp.position, powerUp.type, simulation.Board.Width, simulation.Board.Height, targets);
+
+                yield return new WaitForSeconds(0.12f);
+            }
+
             foreach (PlacedTile tile in step.destroyed)
             {
                 Progress.Collect(tile.type);
@@ -196,9 +225,16 @@ namespace Match3Engine.Core
             levelHud.Refresh(Progress);
 
             boardView.ClearTiles(step.destroyed);
-            boardView.PlaceTiles(step.specials, GetSpriteForType);
-            boardView.PlaceTiles(step.damaged, GetSpriteForType);
+            boardView.ShowNewPowerUps(step.specials, GetSpriteForType);
+            boardView.HitCrates(step.damaged, GetSpriteForType);
             boardView.ClearIce(step.iceBroken);
+
+            if (effects != null)
+            {
+                foreach (PlacedTile tile in step.destroyed) effects.Burst(tile.position, tile.type);
+                foreach (PlacedTile crate in step.damaged) effects.Burst(crate.position, TileType.Crate);
+                foreach (Vector2Int slot in step.iceBroken) effects.Burst(slot, TileType.Ice);
+            }
             yield return new WaitForSeconds(0.2f);
 
             boardView.DropTiles(step.falls);

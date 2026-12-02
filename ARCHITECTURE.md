@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 59 edit-mode tests that run whole games with no scene |
+| Tests | 67 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -17,7 +17,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 Assets/
 ├── Scenes/SampleScene.unity      Single gameplay scene
 ├── Prefabs/TilePrefab.prefab     One tile: SpriteRenderer + TileView
-├── Sprites/                      Two sliced sprite sheets (colour tiles, power-ups) and Crate.png (placeholder)
+├── Sprites/                      Tile and power-up sheets, crate/ice placeholders, and UI/ (backdrop, cell, badge, tick; generated)
 ├── Scripts/
 │   ├── Match3Engine.asmdef       Assembly for all game code
 │   ├── Core/                     Data model + on-screen controller
@@ -63,7 +63,9 @@ Assets/
 │   │   └── Stepper.cs            A number with minus and plus buttons
 │   ├── View/                     Presentation
 │   │   ├── BoardView.cs          Grid of TileViews, camera fitting
-│   │   ├── TileView.cs           One sprite, lerps to a target position
+│   │   ├── TileView.cs           One tile: eased slides, drops, pops, squash and wobble
+│   │   ├── BoardEffects.cs       Pooled particles, power-up beams and rings, camera shake, confetti
+│   │   ├── Ease.cs               Easing curves and a tween coroutine
 │   │   ├── LevelHud.cs           Moves, goals and result text (uGUI + TextMesh Pro)
 │   │   └── WatchControls.cs      Speed, skip and play-again buttons
 │   └── AI/                       Simulated players (pure C#)
@@ -208,6 +210,8 @@ A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Eac
 
 **Starting board.** `SpawnSystem.FillWithoutMatches` never places a third tile in a row, and the fill is repeated until `MoveFinder` finds at least one move.
 
+**Tapping a power-up.** `PlayMove(pos, pos)` on a power-up fires it on its own and costs a move. A colour ball fired by a tap clears the colour there is most of on the board (`MostCommonColour`). The power-ups that fired are reported in the first step's `CascadeStep.activated`, for both taps and swaps, so the view can show their effect.
+
 **Trying a move without playing it.** Bots need this, and neither call changes the game:
 
 - `PreviewMove(a, b)` returns a `MovePreview`: how many tiles the swap destroys straight away, how many of those a goal still needs, and how many power-ups it creates. Cascades are not included.
@@ -219,13 +223,15 @@ A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Eac
 
 ### On screen (animated)
 
-`BotPlayer` calls `GameController.ProcessPlayerSwap(posA, posB)`, which starts `PlayTurnRoutine`:
+`BotPlayer` (or, in a playtest, the swipe input) calls `GameController.ProcessPlayerSwap(posA, posB)`, which starts `PlayTurnRoutine`:
 
 1. Call `simulation.PlayMove` — the turn is now decided.
-2. Animate the swap (0.25 s). If the result is not valid, animate it back and stop; no move is spent.
-3. For each `CascadeStep`: count the destroyed tiles on the HUD, clear them and show any new power-ups (0.2 s), then drop survivors and new tiles together and wait on `BoardView.IsDropping`.
+2. Slide the two tiles (0.25 s). A tap has no slide. If the result is not valid, slide them back and stop; no move is spent.
+3. For each `CascadeStep`: show each fired power-up's effect and wait a beat (0.12 s); count the destroyed tiles on the HUD; pop the destroyed tiles with a coloured burst each, grow new power-ups in, shake hit strong crates, crack ice; wait 0.2 s; then drop survivors and new tiles together and wait on `BoardView.IsDropping`.
 4. If the board was shuffled, repaint it from the model.
-5. Evaluate the on-screen progress and show the result if the level ended.
+5. Evaluate the on-screen progress and show the result if the level ended. A win also fires confetti.
+
+The swipe input treats a press and release less than a quarter of a tile apart as a tap. A tap anywhere except on a power-up is ignored without any animation.
 
 `GameController` holds an `isBusy` flag for the whole turn: `ProcessPlayerSwap` ignores swipes while it is set, rejects swaps where either cell is off the board, and accepts nothing once the level is won or lost.
 
@@ -257,8 +263,8 @@ Steps:
 | Group | Result |
 |---|---|
 | 3 tiles | Clear only |
-| 4 in a row | `RocketHorizontal` |
-| 4 in a column | `RocketVertical` |
+| 4 in a row | `RocketVertical` (clears its column: the rocket points across the match, as in Candy Crush and Royal Match) |
+| 4 in a column | `RocketHorizontal` (clears the row) |
 | 5+ tiles, bounding box narrower than 5 (L / T shape) | `TNT` |
 | 5+ tiles, 5 or more in a straight line | `ColorBomb` |
 
@@ -285,7 +291,7 @@ For each column, bottom to top: for every empty cell, pull down the nearest non-
 Fills every remaining `None` cell with a uniformly random entry from `availableTileTypes` using the simulation's seeded `System.Random`, and records the filled cells in `LastSpawned`, column by column from bottom to top. `FillWithoutMatches` deals a whole board, skipping any colour that would complete a line of three.
 
 ### `MoveFinder`
-The single definition of a legal swap, used by the simulation and available to bots. `IsValidMove(a, b)` requires two neighbouring cells on the board and either a power-up among them, or that the swap puts one of the two tiles into a line of three (checked with `MatchSystem.HasMatchAt`, on the model, then undone). `FindValidMoves()` lists every legal swap once; `HasValidMove()` stops at the first.
+The single definition of a legal move. **A move whose two slots are the same is a tap**: it is valid on any power-up, which then fires where it stands. Otherwise it is used by the simulation and available to bots. `IsValidMove(a, b)` requires two neighbouring cells on the board and either a power-up among them, or that the swap puts one of the two tiles into a line of three (checked with `MatchSystem.HasMatchAt`, on the model, then undone). `FindValidMoves()` lists every legal swap and tap once; `HasValidMove()` stops at the first.
 
 ### `InputSystem`
 Polls `Mouse.current` and `Touchscreen.current` each frame. Press and release positions are converted to world space; if the drag is longer than `0.5` units, the start position is rounded to a grid cell and the dominant axis of the drag picks the neighbour. Result: `gameController.ProcessPlayerSwap(posA, posB)`.
@@ -471,16 +477,38 @@ The home screen and the owner of the state. It loads `studio.json` from `Applica
 - `SwapVisuals(a, b)` — exchanges two `TileView` references and retargets them, which is what produces the swap animation.
 - `CenterAndScaleCamera(w, h)` — centres the orthographic camera on the board and sizes it to fit with 2 units of padding, whichever of width or height is tighter.
 
-### `TileView`
-Holds a `SpriteRenderer`. `UpdateVisuals` assigns the sprite and rescales it to fit 0.95 of a cell regardless of source size. It has two ways of moving:
+### Look and feel
+Modelled on Royal Match and Candy Crush. All timings are constants or Inspector fields so they can be tuned.
 
-- `MoveToPosition` — `Update` lerps toward the target every frame. Used for swaps.
+| Moment | What happens |
+|---|---|
+| Swap | Eased slide, 0.18 s, fast then settling (OutCubic) |
+| Tile destroyed | Swells to 1.25× in 0.06 s, shrinks to nothing in 0.12 s, with 10 particles in its colour |
+| Landing after a fall | Squashes wider and shorter, springs back in 0.14 s |
+| New power-up | Grows in from nothing with a slight overshoot, 0.28 s |
+| Strong crate hit | Shows its weaker sprite and wobbles, 0.22 s |
+| Rocket | A beam with a white core shoots along its row or column; small camera shake |
+| TNT | An expanding ring over its 3×3 area; strongest shake |
+| Colour ball | A ring, and a beam to every tile it clears |
+| Win | Confetti in every tile colour, and the result banner pops in |
+| Goal count drops | The goal icon punches up in size; a finished goal shows a green tick |
+| 3 moves or fewer | The moves number turns red and pulses |
+
+The board sits on a sky-gradient backdrop (a sprite parented to the camera and fitted to its view). Every slot that is part of the board gets a checkerboard cell over a darker, slightly larger frame piece, so together they form a frame that follows the board's shape; holes get neither. Tiles are drawn at 0.88 of a slot so the cell shows around them.
+
+### `BoardEffects`
+One `ParticleSystem` (always running, fed only by `Emit`) and a small pool of sprite renderers for beams and rings, all made at start-up from a generated soft-circle sprite, so nothing is instantiated per event. Colours per tile type are set in the Inspector. `Shake` moves the camera and returns it to where it was; `GameController.StartLevel` calls `ResetCamera` before re-centring.
+
+### `TileView`
+Holds a `SpriteRenderer`. `UpdateVisuals` assigns the sprite and rescales it to fit 0.88 of a cell regardless of source size, and cancels any running effect. It has two ways of moving:
+
+- `MoveToPosition` — an eased slide over a fixed 0.18 s. Used for swaps.
 - `DropToPosition` — falls straight down with constant acceleration (50 units/s², capped at 25 units/s) and stops exactly on the target. Used for gravity and spawns.
 
 `SnapToPosition` teleports with no animation. Views are never destroyed or instantiated after start-up: a cleared tile's view keeps its place in the array with no sprite and is reused for the next spawn. Clearing itself is still an instant sprite removal.
 
 ### `LevelHud`
-Sits on the `HudCanvas`. `Refresh(progress)` writes the moves left and each goal's remaining count (or "Done") into two TextMesh Pro labels, and shows a dimmed full-screen panel with "Level Complete!" or "Out of Moves" when the level ends. It only displays what the controller gives it.
+Sits on the `HudCanvas`. A top bar holds a round moves badge and one item per goal (its tile icon and remaining count, or a tick when done), built from an inactive template once `Bind` has given it the tile sprites. `Refresh(progress)` updates them and shows a dimmed full-screen panel with "Level Complete!" or "Out of Moves" when the level ends. It only displays what the controller gives it.
 
 ### `WatchControls`
 Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed buttons (1×, 2×, 4×, the active one tinted), Skip, and Play Again on the result panel. It also shows which bot is playing.
@@ -534,6 +562,9 @@ Behaviours visible in the current code that are worth knowing before extending i
 20. **Months vary by luck.** With a few hundred players and under one in ten buying, the same level can earn noticeably more or less from one month to the next.
 21. **The player model has not been checked against real people yet.** Play it yourself and the playtest report are the tools for that; the comparison only means something with real sessions, and spending and quitting are stated choices, not real behaviour.
 22. **Human play has no automated tests.** The log format and the summary do; the screen was checked by driving it in the editor.
+23. **There is no sound.** Every effect is visual only.
+24. **The backdrop, cells, badge and tick are generated placeholders**, like the crate and ice sprites.
+25. **The look and feel have no automated tests.** They were checked by capturing the effects in the editor.
 
 
 ## 13. Extension points

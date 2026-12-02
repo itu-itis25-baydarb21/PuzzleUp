@@ -25,6 +25,9 @@ namespace Match3Engine.Simulation
         // Scratch space for PreviewMove, one counter per tile type
         private int[] destroyedPerType = new int[System.Enum.GetValues(typeof(TileType)).Length];
 
+        // The power-ups that fired in the last FindDestruction
+        private List<PlacedTile> lastActivated = new List<PlacedTile>();
+
         private const int maxShuffleAttempts = 50;
         private static readonly Vector2Int noSwap = new Vector2Int(-1, -1);
 
@@ -144,20 +147,42 @@ namespace Match3Engine.Simulation
         }
 
         // What gets destroyed first once the two tiles have been swapped on the board
+        // Also fills lastActivated with the power-ups that fire
         private MatchResult FindDestruction(Vector2Int posA, Vector2Int posB)
         {
+            lastActivated.Clear();
+
             TileType typeAtA = Board.GetTile(posA.x, posA.y);
             TileType typeAtB = Board.GetTile(posB.x, posB.y);
 
             bool isPowerUpA = powerUpSystem.IsPowerUp(typeAtA);
             bool isPowerUpB = powerUpSystem.IsPowerUp(typeAtB);
 
+            // A tap: the power-up fires on its own. A colour ball with nothing swapped into it
+            // takes the colour there is most of.
+            if (posA == posB && isPowerUpA)
+            {
+                MatchResult tapped = new MatchResult();
+                TileType target = typeAtA == TileType.ColorBomb ? MostCommonColour() : TileType.None;
+                tapped.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, target));
+                lastActivated.Add(new PlacedTile(posA, typeAtA));
+                return tapped;
+            }
+
             if (isPowerUpA || isPowerUpB)
             {
                 MatchResult explosion = new MatchResult();
 
-                if (isPowerUpA) explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, typeAtB));
-                if (isPowerUpB) explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posB, typeAtB, typeAtA));
+                if (isPowerUpA)
+                {
+                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, typeAtB));
+                    lastActivated.Add(new PlacedTile(posA, typeAtA));
+                }
+                if (isPowerUpB)
+                {
+                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posB, typeAtB, typeAtA));
+                    lastActivated.Add(new PlacedTile(posB, typeAtB));
+                }
 
                 return explosion;
             }
@@ -169,6 +194,30 @@ namespace Match3Engine.Simulation
         public bool IsValidMove(Vector2Int a, Vector2Int b)
         {
             return Progress.State == LevelState.Playing && moveFinder.IsValidMove(a, b);
+        }
+
+        // The base colour with the most tiles on the board; the lowest one wins a tie
+        public TileType MostCommonColour()
+        {
+            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
+
+            for (int x = 0; x < Board.Width; x++)
+                for (int y = 0; y < Board.Height; y++)
+                    destroyedPerType[(int)Board.GetTile(x, y)]++;
+
+            TileType best = TileType.None;
+            int bestCount = 0;
+            for (TileType colour = TileType.Red; colour <= TileType.Pink; colour++)
+            {
+                if (destroyedPerType[(int)colour] > bestCount)
+                {
+                    best = colour;
+                    bestCount = destroyedPerType[(int)colour];
+                }
+            }
+
+            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
+            return best;
         }
 
         public List<Move> GetValidMoves()
@@ -190,6 +239,7 @@ namespace Match3Engine.Simulation
             Run(new SwapCommand(Board, posA, posB));
 
             MatchResult toDestroy = FindDestruction(posA, posB);
+            List<PlacedTile> fired = new List<PlacedTile>(lastActivated);
 
             // Keep resolving until a full pass finds nothing left to match
             while (toDestroy.matchedTiles.Count > 0)
@@ -197,6 +247,9 @@ namespace Match3Engine.Simulation
                 turn.steps.Add(ResolveStep(toDestroy));
                 toDestroy = matchSystem.FindMatches(noSwap, noSwap);
             }
+
+            // The view shows the power-ups' own effects at the start of the first step
+            if (turn.steps.Count > 0) turn.steps[0].activated.AddRange(fired);
 
             Progress.Evaluate();
 

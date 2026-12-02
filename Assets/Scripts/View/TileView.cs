@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using Match3Engine.Core;
 
@@ -8,15 +9,34 @@ namespace Match3Engine.View
         public SpriteRenderer spriteRenderer;
         private Vector2 targetPosition;
 
-        // Falling uses real acceleration instead of the lerp, so it reads as gravity
+        // Falling uses real acceleration instead of a tween, so it reads as gravity
         private const float dropAcceleration = 50f;
         private const float maxDropSpeed = 25f;
         private float dropSpeed;
+
+        // Feel tunables, in seconds and multiples of the tile's normal size
+        private const float slideDuration = 0.18f;
+        private const float popGrowDuration = 0.06f;
+        private const float popShrinkDuration = 0.12f;
+        private const float popPeakScale = 1.25f;
+        private const float popInDuration = 0.28f;
+        private const float landSquashDuration = 0.14f;
+        private const float landSquash = 0.82f;
+        private const float wobbleDuration = 0.22f;
+        private const float wobbleAngle = 14f;
+
+        // The scale that makes the current sprite fill its slot; every effect returns to it
+        private Vector3 baseScale = Vector3.one;
+
+        private Coroutine slideRoutine;
+        private Coroutine feelRoutine;
 
         public bool IsDropping { get; private set; }
 
         public void UpdateVisuals(TileType type, Sprite sprite)
         {
+            StopFeel();
+
             if (type == TileType.None || sprite == null)
             {
                 spriteRenderer.sprite = null;
@@ -25,27 +45,41 @@ namespace Match3Engine.View
             {
                 spriteRenderer.sprite = sprite;
 
-                transform.localScale = Vector3.one;
                 float spriteWidth = sprite.bounds.size.x;
                 float spriteHeight = sprite.bounds.size.y;
-                float targetSize = 0.95f;
-                float scaleX = targetSize / spriteWidth;
-                float scaleY = targetSize / spriteHeight;
-                float finalScale = Mathf.Min(scaleX, scaleY);
-                transform.localScale = new Vector3(finalScale, finalScale, 1f);
+                // A little smaller than the slot, so the cell behind shows around each tile
+                float targetSize = 0.88f;
+                float finalScale = Mathf.Min(targetSize / spriteWidth, targetSize / spriteHeight);
+                baseScale = new Vector3(finalScale, finalScale, 1f);
             }
+
+            transform.localScale = baseScale;
         }
 
+        // Slides to a slot with an eased motion, as in a swap
         public void MoveToPosition(Vector2 targetPos)
         {
-            // Setting the target destination
             targetPosition = targetPos;
             IsDropping = false;
+
+            if (slideRoutine != null) StopCoroutine(slideRoutine);
+
+            Vector3 from = transform.position;
+            Vector3 to = new Vector3(targetPos.x, targetPos.y, from.z);
+            if ((to - from).sqrMagnitude < 0.0001f)
+            {
+                transform.position = to;
+                slideRoutine = null;
+                return;
+            }
+
+            slideRoutine = StartCoroutine(Ease.Tween(slideDuration, t => transform.position = Vector3.LerpUnclamped(from, to, t), Ease.OutCubic));
         }
 
         // Jumping straight to a spot with no animation
         public void SnapToPosition(Vector2 pos)
         {
+            StopSlide();
             targetPosition = pos;
             IsDropping = false;
             transform.position = new Vector3(pos.x, pos.y, transform.position.z);
@@ -54,32 +88,88 @@ namespace Match3Engine.View
         // Falling down to a slot from wherever I currently am
         public void DropToPosition(Vector2 targetPos)
         {
+            StopSlide();
             targetPosition = targetPos;
             dropSpeed = 0f;
             IsDropping = true;
         }
 
+        // Destroyed: a quick swell, then shrinking to nothing. The sprite is cleared at the end.
+        public void PopOut()
+        {
+            StopFeel();
+            feelRoutine = StartCoroutine(PopOutRoutine());
+        }
+
+        private IEnumerator PopOutRoutine()
+        {
+            Vector3 peak = baseScale * popPeakScale;
+            yield return Ease.Tween(popGrowDuration, t => transform.localScale = Vector3.LerpUnclamped(baseScale, peak, t), Ease.OutCubic);
+            yield return Ease.Tween(popShrinkDuration, t => transform.localScale = Vector3.LerpUnclamped(peak, Vector3.zero, t), Ease.InCubic);
+
+            spriteRenderer.sprite = null;
+            transform.localScale = baseScale;
+            feelRoutine = null;
+        }
+
+        // Appearing in place, as a new power-up does: grows from nothing with a small overshoot
+        public void PopIn()
+        {
+            StopFeel();
+            feelRoutine = StartCoroutine(Ease.Tween(popInDuration, t => transform.localScale = Vector3.LerpUnclamped(Vector3.zero, baseScale, t), Ease.OutBack));
+        }
+
+        // Hit but not broken, as a strong crate: a short shake
+        public void Wobble()
+        {
+            StopFeel();
+            feelRoutine = StartCoroutine(Ease.Tween(wobbleDuration, t =>
+            {
+                float angle = Mathf.Sin(t * Mathf.PI * 4f) * wobbleAngle * (1f - t);
+                transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+            }, t => t));
+        }
+
+        private void StopSlide()
+        {
+            if (slideRoutine != null) StopCoroutine(slideRoutine);
+            slideRoutine = null;
+        }
+
+        private void StopFeel()
+        {
+            if (feelRoutine != null) StopCoroutine(feelRoutine);
+            feelRoutine = null;
+            transform.localRotation = Quaternion.identity;
+            transform.localScale = baseScale;
+        }
+
         private void Update()
         {
-            if (IsDropping)
+            if (!IsDropping) return;
+
+            dropSpeed = Mathf.Min(dropSpeed + dropAcceleration * Time.deltaTime, maxDropSpeed);
+            float newY = transform.position.y - dropSpeed * Time.deltaTime;
+
+            // Landed on my slot
+            if (newY <= targetPosition.y)
             {
-                dropSpeed = Mathf.Min(dropSpeed + dropAcceleration * Time.deltaTime, maxDropSpeed);
-                float newY = transform.position.y - dropSpeed * Time.deltaTime;
-
-                // Landed on my slot
-                if (newY <= targetPosition.y)
-                {
-                    newY = targetPosition.y;
-                    IsDropping = false;
-                }
-
-                transform.position = new Vector3(targetPosition.x, newY, transform.position.z);
-                return;
+                newY = targetPosition.y;
+                IsDropping = false;
+                Land();
             }
 
-            // Smoothly sliding the tile to its target destination
-            Vector3 target = new Vector3(targetPosition.x, targetPosition.y, transform.position.z);
-            transform.position = Vector3.Lerp(transform.position, target, Time.deltaTime * 15f);
+            transform.position = new Vector3(targetPosition.x, newY, transform.position.z);
+        }
+
+        // A squash on landing, wider and shorter, springing back
+        private void Land()
+        {
+            if (spriteRenderer.sprite == null) return;
+
+            StopFeel();
+            Vector3 squashed = new Vector3(baseScale.x * (2f - landSquash), baseScale.y * landSquash, 1f);
+            feelRoutine = StartCoroutine(Ease.Tween(landSquashDuration, t => transform.localScale = Vector3.LerpUnclamped(squashed, baseScale, t), Ease.OutBack));
         }
     }
 }
