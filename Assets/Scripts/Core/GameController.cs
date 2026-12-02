@@ -228,17 +228,18 @@ namespace Match3Engine.Core
             boardView.ShowNewPowerUps(step.specials, GetSpriteForType);
             boardView.HitCrates(step.damaged, GetSpriteForType);
             boardView.ClearIce(step.iceBroken);
+            boardView.ClearChains(step.chainsBroken);
 
             if (effects != null)
             {
                 foreach (PlacedTile tile in step.destroyed) effects.Burst(tile.position, tile.type);
                 foreach (PlacedTile crate in step.damaged) effects.Burst(crate.position, TileType.Crate);
                 foreach (Vector2Int slot in step.iceBroken) effects.Burst(slot, TileType.Ice);
+                foreach (Vector2Int slot in step.chainsBroken) effects.Burst(slot, TileType.Chain);
             }
             yield return new WaitForSeconds(0.2f);
 
-            boardView.DropTiles(step.falls);
-            boardView.DropNewTiles(step.spawns, GetSpriteForType);
+            boardView.PlayRefill(step.refill, GetSpriteForType);
 
             // Waiting for every tile to land before I show the next cascade
             yield return new WaitUntil(() => !boardView.IsDropping);

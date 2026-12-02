@@ -31,7 +31,16 @@ namespace Match3Engine.Core
 
         // A layer under a tile rather than a tile. It never moves, and breaks when the tile on top
         // of it is destroyed. Used in LevelObstacle and LevelGoal; never placed in the grid itself.
-        Ice
+        Ice,
+
+        // A block that never moves and that nothing falls through. Tiles slide in diagonally to
+        // fill the slots under it. Breaks like a crate: a match next to it, or an explosion over it.
+        Stone,
+
+        // A lock over a tile. The tile cannot be swapped and does not fall, but it can be part of
+        // a match; a match or explosion that includes it breaks the chain and leaves the tile.
+        // Used in LevelObstacle; never placed in the grid itself.
+        Chain
     }
 
     public static class TileTypes
@@ -44,7 +53,13 @@ namespace Match3Engine.Core
         // Things in the grid that keep their slot through shuffles and new deals
         public static bool IsObstacle(TileType type)
         {
-            return IsCrate(type) || type == TileType.Hole;
+            return IsCrate(type) || type == TileType.Hole || type == TileType.Stone;
+        }
+
+        // Things a match next to them can break
+        public static bool BreaksNextToMatch(TileType type)
+        {
+            return IsCrate(type) || type == TileType.Stone;
         }
 
         // What a crate becomes after one hit. A one-hit crate becomes None: it is gone.

@@ -34,6 +34,9 @@ namespace Match3Engine.View
         // One sprite per slot for the ice layer, drawn behind the tiles
         private SpriteRenderer[,] iceViews;
 
+        // One sprite per slot for chains, drawn over the tiles
+        private SpriteRenderer[,] chainViews;
+
         // The cells and frame pieces behind the board, rebuilt with it
         private readonly List<GameObject> cellObjects = new List<GameObject>();
         private SpriteRenderer background;
@@ -53,12 +56,17 @@ namespace Match3Engine.View
             if (boardMask != null) Destroy(boardMask);
             if (iceViews != null)
             {
-                foreach (SpriteRenderer oldIce in iceViews) Destroy(oldIce.gameObject);
+                foreach (SpriteRenderer oldIce in iceViews) if (oldIce != null) Destroy(oldIce.gameObject);
+            }
+            if (chainViews != null)
+            {
+                foreach (SpriteRenderer oldChain in chainViews) if (oldChain != null) Destroy(oldChain.gameObject);
             }
 
             dataModel = model;
             tileViews = new TileView[model.Width, model.Height];
             iceViews = new SpriteRenderer[model.Width, model.Height];
+            chainViews = new SpriteRenderer[model.Width, model.Height];
 
             CreateBoardMask(model.Width, model.Height);
 
@@ -176,21 +184,55 @@ namespace Match3Engine.View
             }
         }
 
-        // Replaying the gravity pass: each surviving tile falls into the empty slot below it
-        public void DropTiles(List<TileMove> moves)
+        // Replaying a refill. Each event moves my tile views around the grid exactly as the model
+        // moved the tiles; meanwhile every view collects the slots it passes through, and at the end
+        // each one falls along its own path, so straight falls and diagonal slides all animate.
+        public void PlayRefill(List<RefillEvent> events, System.Func<TileType, Sprite> getSpriteFunc)
         {
-            foreach (TileMove move in moves)
-            {
-                TileView fallingView = tileViews[move.from.x, move.from.y];
-                TileView emptyView = tileViews[move.to.x, move.to.y];
+            Dictionary<TileView, List<Vector2>> paths = new Dictionary<TileView, List<Vector2>>();
+            int[] stackedInColumn = new int[dataModel.Width];
 
-                tileViews[move.to.x, move.to.y] = fallingView;
-                tileViews[move.from.x, move.from.y] = emptyView;
+            foreach (RefillEvent refill in events)
+            {
+                if (refill.spawned)
+                {
+                    // A new tile starts stacked above its column and falls in
+                    Vector2Int slot = refill.to;
+                    TileView view = tileViews[slot.x, slot.y];
+
+                    view.UpdateVisuals(refill.type, getSpriteFunc(refill.type));
+                    view.SnapToPosition(new Vector2(slot.x, dataModel.Height + stackedInColumn[slot.x]));
+                    stackedInColumn[slot.x]++;
+
+                    paths[view] = new List<Vector2> { slot };
+                    continue;
+                }
+
+                TileView movingView = tileViews[refill.from.x, refill.from.y];
+                TileView emptyView = tileViews[refill.to.x, refill.to.y];
+
+                tileViews[refill.to.x, refill.to.y] = movingView;
+                tileViews[refill.from.x, refill.from.y] = emptyView;
 
                 // The empty view has no sprite, so it can jump to its new slot unnoticed
-                emptyView.SnapToPosition(new Vector2(move.from.x, move.from.y));
-                fallingView.DropToPosition(new Vector2(move.to.x, move.to.y));
+                emptyView.SnapToPosition(refill.from);
+
+                List<Vector2> path;
+                if (!paths.TryGetValue(movingView, out path))
+                {
+                    path = new List<Vector2>();
+                    paths[movingView] = path;
+                }
+                path.Add(refill.to);
             }
+
+            foreach (KeyValuePair<TileView, List<Vector2>> entry in paths) entry.Key.DropAlong(entry.Value);
+        }
+
+        // A chain that broke disappears; the tile it held stays
+        public void ClearChains(List<Vector2Int> slots)
+        {
+            foreach (Vector2Int slot in slots) chainViews[slot.x, slot.y].enabled = false;
         }
 
         // Destroyed tiles just lose their sprite. Their views stay in the grid to be reused.
@@ -232,24 +274,6 @@ namespace Match3Engine.View
             }
         }
 
-        // Newly spawned tiles start stacked above the board and fall into their slots
-        public void DropNewTiles(List<PlacedTile> spawnedTiles, System.Func<TileType, Sprite> getSpriteFunc)
-        {
-            int[] stackedInColumn = new int[dataModel.Width];
-
-            foreach (PlacedTile spawned in spawnedTiles)
-            {
-                Vector2Int slot = spawned.position;
-                TileView view = tileViews[slot.x, slot.y];
-
-                view.UpdateVisuals(spawned.type, getSpriteFunc(spawned.type));
-                view.SnapToPosition(new Vector2(slot.x, dataModel.Height + stackedInColumn[slot.x]));
-                view.DropToPosition(new Vector2(slot.x, slot.y));
-
-                stackedInColumn[slot.x]++;
-            }
-        }
-
         // Full repaint straight from the data grid. Only correct while nothing is animating.
         public void SyncVisualsWithData(System.Func<TileType, Sprite> getSpriteFunc)
         {
@@ -265,32 +289,44 @@ namespace Match3Engine.View
                     tileViews[x, y].MoveToPosition(new Vector2(x, y));
 
                     ShowIce(x, y, getSpriteFunc(TileType.Ice));
+                    ShowChain(x, y, getSpriteFunc(TileType.Chain));
                 }
             }
         }
         private void ShowIce(int x, int y, Sprite iceSprite)
         {
-            SpriteRenderer iceView = iceViews[x, y];
+            ShowLayer(iceViews, x, y, iceSprite, dataModel.HasIce(x, y), "Ice", -1, 0.1f);
+        }
 
-            if (iceView == null)
+        private void ShowChain(int x, int y, Sprite chainSprite)
+        {
+            ShowLayer(chainViews, x, y, chainSprite, dataModel.HasChain(x, y), "Chain", 2, -0.1f);
+        }
+
+        // One sprite per slot that fills the slot and is shown only where the layer is present
+        private void ShowLayer(SpriteRenderer[,] views, int x, int y, Sprite sprite, bool present, string name, int order, float z)
+        {
+            SpriteRenderer view = views[x, y];
+
+            if (view == null)
             {
-                GameObject iceObject = new GameObject("Ice " + x + "," + y);
-                iceObject.transform.SetParent(boardParent, false);
-                iceObject.transform.position = new Vector3(x, y, 0.1f);
+                GameObject layerObject = new GameObject(name + " " + x + "," + y);
+                layerObject.transform.SetParent(boardParent, false);
+                layerObject.transform.position = new Vector3(x, y, z);
 
-                iceView = iceObject.AddComponent<SpriteRenderer>();
-                iceView.sortingOrder = -1;
-                iceViews[x, y] = iceView;
+                view = layerObject.AddComponent<SpriteRenderer>();
+                view.sortingOrder = order;
+                views[x, y] = view;
             }
 
-            iceView.sprite = iceSprite;
-            iceView.enabled = iceSprite != null && dataModel.HasIce(x, y);
+            view.sprite = sprite;
+            view.enabled = sprite != null && present;
 
             // Sized to fill the slot whatever the sprite's own size
-            if (iceSprite != null)
+            if (sprite != null)
             {
-                Vector3 size = iceSprite.bounds.size;
-                iceView.transform.localScale = new Vector3(1f / size.x, 1f / size.y, 1f);
+                Vector3 size = sprite.bounds.size;
+                view.transform.localScale = new Vector3(1f / size.x, 1f / size.y, 1f);
             }
         }
 

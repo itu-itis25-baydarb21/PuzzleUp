@@ -190,7 +190,7 @@ namespace Match3Engine.Systems
             Vector2Int.left, Vector2Int.right, Vector2Int.up, Vector2Int.down
         };
 
-        // A match also breaks every crate standing right next to it
+        // A match also breaks every crate and stone standing right next to it
         private void AddAdjacentCrates(MatchResult result)
         {
             List<Vector2Int> crates = null;
@@ -201,7 +201,7 @@ namespace Match3Engine.Systems
                 {
                     Vector2Int beside = pos + direction;
 
-                    if (TileTypes.IsCrate(board.GetTile(beside.x, beside.y)))
+                    if (TileTypes.BreaksNextToMatch(board.GetTile(beside.x, beside.y)))
                     {
                         if (crates == null) crates = new List<Vector2Int>();
                         crates.Add(beside);

@@ -144,7 +144,7 @@ namespace Match3Engine.Designer
             {
                 foreach (LevelObstacle obstacle in level.obstacles)
                 {
-                    if (TileTypes.IsObstacle(obstacle.type) || obstacle.type == TileType.Ice)
+                    if (TileTypes.IsObstacle(obstacle.type) || obstacle.type == TileType.Ice || obstacle.type == TileType.Chain)
                         obstacles[obstacle.position] = obstacle.type;
                 }
             }
@@ -226,12 +226,14 @@ namespace Match3Engine.Designer
 
             int crateCount = 0;
             int iceCount = 0;
+            int stoneCount = 0;
             List<LevelObstacle> obstacleList = new List<LevelObstacle>();
             foreach (KeyValuePair<Vector2Int, TileType> obstacle in obstacles)
             {
                 obstacleList.Add(new LevelObstacle { position = obstacle.Key, type = obstacle.Value });
                 if (TileTypes.IsCrate(obstacle.Value)) crateCount++;
                 if (obstacle.Value == TileType.Ice) iceCount++;
+                if (obstacle.Value == TileType.Stone) stoneCount++;
             }
             level.obstacles = obstacleList.ToArray();
 
@@ -243,6 +245,7 @@ namespace Match3Engine.Designer
 
                 if (type == TileType.Crate) goalSteppers[i].SetRange(0, crateCount);
                 else if (type == TileType.Ice) goalSteppers[i].SetRange(0, iceCount);
+                else if (type == TileType.Stone) goalSteppers[i].SetRange(0, stoneCount);
                 else goalSteppers[i].SetRange(0, System.Array.IndexOf(level.availableTileTypes, type) >= 0 ? maxColourGoal : 0);
 
                 if (goalSteppers[i].Value > 0) goals.Add(new LevelGoal { type = type, amount = goalSteppers[i].Value });
@@ -286,7 +289,7 @@ namespace Match3Engine.Designer
         // What a slot can be, in the order tapping goes through them. None is a plain tile.
         private static readonly TileType[] cellCycle =
         {
-            TileType.None, TileType.Crate, TileType.Crate2, TileType.Crate3, TileType.Ice, TileType.Hole
+            TileType.None, TileType.Crate, TileType.Crate2, TileType.Crate3, TileType.Ice, TileType.Stone, TileType.Chain, TileType.Hole
         };
 
         // Tapping a slot moves it to the next kind, and back round to a plain tile
@@ -308,7 +311,7 @@ namespace Match3Engine.Designer
             TileType type;
             obstacles.TryGetValue(position, out type);
 
-            if (TileTypes.IsCrate(type) || type == TileType.Ice)
+            if (TileTypes.IsCrate(type) || type == TileType.Ice || type == TileType.Stone || type == TileType.Chain)
             {
                 cell.image.sprite = gameController.GetSpriteForType(type);
                 cell.image.type = UnityEngine.UI.Image.Type.Simple;

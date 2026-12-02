@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 67 edit-mode tests that run whole games with no scene |
+| Tests | 74 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -31,13 +31,12 @@ Assets/
 │   │   ├── ICommand.cs
 │   │   ├── SwapCommand.cs
 │   │   ├── DestroyCommand.cs
-│   │   ├── GravityCommand.cs
-│   │   └── SpawnCommand.cs
+│   │   └── RefillCommand.cs
 │   ├── Systems/                  Game rules (pure C#, except InputSystem)
 │   │   ├── CommandSystem.cs      FIFO command queue
 │   │   ├── MatchSystem.cs        Match detection + power-up creation rules
-│   │   ├── GravitySystem.cs      Column collapse
-│   │   ├── SpawnSystem.cs        Seeded random refill and match-free starting fill
+│   │   ├── GravitySystem.cs      Refill: straight falls, new tiles from the top, diagonal slides
+│   │   ├── SpawnSystem.cs        Seeded new tiles and the match-free starting fill
 │   │   ├── MoveFinder.cs         Which swaps are valid
 │   │   ├── PowerUpSystem.cs      Explosion area calculation
 │   │   └── InputSystem.cs        MonoBehaviour: swipe → swap request (disabled in the scene)
@@ -132,21 +131,21 @@ One enum covers both tile families, and their order matters:
 - `None` — empty cell
 - `Red, Blue, Green, Yellow, Purple, Pink` — base colours. `MatchSystem.IsBaseColor` relies on these being the contiguous range `Red..Pink`.
 - `RocketHorizontal, RocketVertical, TNT, ColorBomb` — power-ups
-- `Crate, Hole, Crate2, Crate3, Ice` — obstacles. New values are added at the end so the numbers saved in levels and scenes never shift. `TileTypes.IsCrate`, `IsObstacle` and `Weakened` hold the shared rules.
+- `Crate, Hole, Crate2, Crate3, Ice, Stone, Chain` — obstacles. New values are added at the end so the numbers saved in levels and scenes never shift. `TileTypes.IsCrate`, `IsObstacle` and `Weakened` hold the shared rules.
 
 ### Obstacles
 
-| | Crate | Strong crate (`Crate2`, `Crate3`) | Ice | Hole |
-|---|---|---|---|---|
-| What it is | A box in a slot | A box that takes 2 or 3 hits | A layer **under** a tile | A slot that is not part of the board |
-| Swapped by the player | No | No | The tile on it can be | No |
-| Takes part in matches | No | No | The tile on it does | No |
-| Gravity | Falls like a tile | Falls like a tile | Never moves; tiles fall onto and off it | Never moves; tiles fall straight past it |
-| A hit | Breaks | Becomes the next weaker crate: `Crate3` → `Crate2` → `Crate` | Breaks when the tile on top is destroyed | Nothing |
-| Hit by | A match directly next to it, or an explosion that covers it | Same as a crate | Any match or explosion that destroys the tile on it | — |
-| Goal | `Crate` counts crates that break completely, of any strength | (counts once broken) | `Ice` counts broken ice | No |
+| | Crate | Strong crate (`Crate2`, `Crate3`) | Stone | Ice | Chain | Hole |
+|---|---|---|---|---|---|---|
+| What it is | A box in a slot | A box that takes 2 or 3 hits | A fixed block | A layer **under** a tile | A lock **over** a tile | A slot that is not part of the board |
+| Swapped by the player | No | No | No | The tile on it can be | No, the tile is locked | No |
+| Takes part in matches | No | No | No | The tile on it does | Yes, the tile can be matched into | No |
+| Gravity | Falls like a tile | Falls like a tile | Never moves; nothing falls through it | Never moves | The tile never moves; nothing falls through it | Never moves; tiles fall straight past it |
+| A hit | Breaks | Becomes the next weaker crate | Breaks | Breaks when the tile on top is destroyed | Breaks; the tile stays and is free again | — |
+| Hit by | A match next to it, or an explosion over it | Same as a crate | Same as a crate | A match or explosion that destroys the tile on it | A match or explosion that includes the tile | — |
+| Goal | `Crate` (counts complete breaks) | (counts once broken) | `Stone` | `Ice` | No | No |
 
-Ice lives on its own layer: `BoardModel.HasIce` / `SetIce`, placed from a `LevelObstacle` of type `Ice`. A strong crate that is hit is reported in `CascadeStep.damaged` (with the weaker type it became) rather than `destroyed`; broken ice is reported in `CascadeStep.iceBroken`. `PreviewMove` counts the ice under a match as goal progress, so bots go after it, and does not count a strong crate's hit.
+Ice and chains live on their own layers: `BoardModel.HasIce` / `SetIce` and `HasChain` / `SetChain`, placed from a `LevelObstacle` of type `Ice` or `Chain`. A chain hit is reported in `CascadeStep.chainsBroken`, and the tile is left out of `destroyed`. A strong crate that is hit is reported in `CascadeStep.damaged` (with the weaker type it became) rather than `destroyed`; broken ice is reported in `CascadeStep.iceBroken`. `PreviewMove` counts the ice under a match as goal progress, so bots go after it, and does not count a strong crate's hit.
 
 Where each rule lives: `MoveFinder.CanBeSwapped`, `MatchSystem.AddAdjacentCrates`, the hole skip in `GravitySystem.ApplyGravity`, the hole filter at the end of `PowerUpSystem.GetExplosionArea`, `GameSimulation.ResolveStep` for crate damage and ice, and `SpawnSystem.FillWithoutMatches` and `GameSimulation.Shuffle`, which both leave crates and holes where they are.
 
@@ -193,7 +192,7 @@ flowchart TD
 
     subgraph L [Cascade loop]
         direction TB
-        M["ResolveStep: record + count destroyed tiles<br/>DestroyCommand → GravityCommand → SpawnCommand<br/>add a CascadeStep to the result"] --> N[FindMatches]
+        M["ResolveStep: record + count destroyed tiles<br/>DestroyCommand → RefillCommand<br/>add a CascadeStep to the result"] --> N[FindMatches]
         N -- matches --> M
     end
 
@@ -242,8 +241,7 @@ Every board mutation is an `ICommand` with a single `Execute()` method. `Command
 |---|---|
 | `SwapCommand` | Exchanges two cells |
 | `DestroyCommand` | Sets every matched cell to `None`, then writes any power-ups from `MatchResult.specialsToCreate` |
-| `GravityCommand` | Delegates to `GravitySystem.ApplyGravity()` |
-| `SpawnCommand` | Delegates to `SpawnSystem.SpawnTiles()` |
+| `RefillCommand` | Delegates to `GravitySystem.Refill(spawnSystem)`: falls, new tiles and diagonal slides until the board is full |
 
 ## 5. Systems
 
@@ -285,10 +283,16 @@ Power-up tiles are never part of a match (`IsBaseColor` filters them out).
 Power-ups are activated **only by swapping them**. `GameController` unions the areas of both swapped tiles and wraps them in a `MatchResult` so the regular `DestroyCommand` can be reused.
 
 ### `GravitySystem`
-For each column, bottom to top: for every empty cell, pull down the nearest non-empty tile above it. Operates in place on the model and records each fall as a `TileMove { from, to }` in `LastMoves`, in the order it happened.
+`Refill(spawner)` refills the board the way Candy Crush does, repeating until nothing more can happen:
+
+1. **Straight falls.** In every column, each empty slot takes the nearest tile above it. Holes are looked past; a stone or a chained tile stops the search, so nothing falls through them.
+2. **New tiles.** Every column that is open to the top gets new tiles in its empty slots, lowest first.
+3. **Diagonal slides.** Only when 1 and 2 can do nothing more: one empty slot that cannot be reached from above (it sits under a stone or a chained tile) takes a tile from the slot diagonally above it, left first. Then back to 1.
+
+Every fall, slide and new tile is recorded in order in `LastRefill` as a `RefillEvent` (a move from one slot to another, or a spawn with its type), and becomes `CascadeStep.refill`. A slot with no way in at all, such as one walled in by stones on every side above, stays empty until something breaks. `ApplyGravity` is the straight-falls part on its own.
 
 ### `SpawnSystem`
-Fills every remaining `None` cell with a uniformly random entry from `availableTileTypes` using the simulation's seeded `System.Random`, and records the filled cells in `LastSpawned`, column by column from bottom to top. `FillWithoutMatches` deals a whole board, skipping any colour that would complete a line of three.
+`SpawnAt(x, y)` puts a uniformly random entry from `availableTileTypes` into one slot, using the simulation's seeded `System.Random`; the refill calls it for each new tile. `FillWithoutMatches` deals a whole board, skipping any colour that would complete a line of three.
 
 ### `MoveFinder`
 The single definition of a legal move. **A move whose two slots are the same is a tap**: it is valid on any power-up, which then fires where it stands. Otherwise it is used by the simulation and available to bots. `IsValidMove(a, b)` requires two neighbouring cells on the board and either a power-up among them, or that the swap puts one of the two tiles into a line of three (checked with `MatchSystem.HasMatchAt`, on the model, then undone). `FindValidMoves()` lists every legal swap and tap once; `HasValidMove()` stops at the first.
@@ -388,11 +392,11 @@ Holds the level being edited as a `LevelData` created in memory. On start it loa
 
 | Control | What it sets | Range |
 |---|---|---|
-| Board grid | Tap a slot to cycle it: tile → crate → crate ×2 → crate ×3 → ice → hole → tile | — |
+| Board grid | Tap a slot to cycle it: tile → crate → crate ×2 → crate ×3 → ice → stone → chain → hole → tile | — |
 | Width, Height | Board size. Obstacles that fall outside a smaller board are dropped. | 5–10 |
 | Colours | How many of Red, Blue, Green, Yellow, Pink are in play, in that order | 3–5 |
 | Moves | Move limit | 5–50 |
-| Goals | One stepper each for the five colours (steps of 5), crates and ice (steps of 1) | 0–95; crates and ice up to the number placed |
+| Goals | One stepper each for the five colours (steps of 5), crates, ice and stones (steps of 1) | 0–95; crates, ice and stones up to the number placed |
 
 A goal's stepper is locked at 0 when the level cannot supply it: a colour that is switched off, or crates when none are placed. `ReadLevelFromControls` is the single place where the controls are copied into the level and these limits are applied.
 
@@ -471,8 +475,7 @@ The home screen and the owner of the state. It loads `studio.json` from `Applica
 - `InitializeBoard(model)` — instantiates one `TilePrefab` per cell under the `Board` transform and stores them in a `TileView[,]` that mirrors the model. Also creates a `SpriteMask` the size of the board at runtime and sets every tile to `VisibleInsideMask`, so tiles waiting above the board are hidden until they fall into it.
 - `SyncVisualsWithData(getSprite)` — full repaint from the model. Called for the starting board and after a shuffle.
 - `ClearTiles(destroyed)` / `PlaceTiles(specials, getSprite)` — remove the sprites of destroyed tiles and show power-ups created in place.
-- `DropTiles(moves)` — replays the gravity pass: for each `TileMove`, the falling view and the empty (sprite-less) view below it exchange slots in the array, and the falling view drops to its new cell.
-- `DropNewTiles(spawns, getSprite)` — reuses the empty views left at the top of each column: gives each the sprite for its spawned type, stacks it above the board (`y = Height + n`), and drops it into its cell.
+- `PlayRefill(events, getSprite)` — replays a refill in order. A move exchanges the moving view with the empty (sprite-less) view at its destination in the array; a spawn gives the empty view its new sprite and stacks it above its column. Each view collects the slots it passes through, and at the end falls along its own path, so diagonal slides animate too.
 - `IsDropping` — true while any tile is still falling.
 - `SwapVisuals(a, b)` — exchanges two `TileView` references and retargets them, which is what produces the swap animation.
 - `CenterAndScaleCamera(w, h)` — centres the orthographic camera on the board and sizes it to fit with 2 units of padding, whichever of width or height is tighter.
@@ -503,7 +506,7 @@ One `ParticleSystem` (always running, fed only by `Emit`) and a small pool of sp
 Holds a `SpriteRenderer`. `UpdateVisuals` assigns the sprite and rescales it to fit 0.88 of a cell regardless of source size, and cancels any running effect. It has two ways of moving:
 
 - `MoveToPosition` — an eased slide over a fixed 0.18 s. Used for swaps.
-- `DropToPosition` — falls straight down with constant acceleration (50 units/s², capped at 25 units/s) and stops exactly on the target. Used for gravity and spawns.
+- `DropAlong(path)` — falls through a list of slots in turn with constant acceleration (50 units/s², capped at 25 units/s), carrying its speed from one slot to the next, and lands exactly on the last one. Used for every refill.
 
 `SnapToPosition` teleports with no animation. Views are never destroyed or instantiated after start-up: a cleared tile's view keeps its place in the array with no sprite and is reused for the next spawn. Clearing itself is still an instant sprite removal.
 
@@ -546,8 +549,8 @@ Behaviours visible in the current code that are worth knowing before extending i
 4. **A shuffle is not animated.** The board is simply repainted in its new arrangement.
 5. **The bot comparison only appears in the Console.** The designer shows the player model's numbers, but the per-strategy bot table is still an editor menu.
 6. **The look-ahead bot is slow** compared with the others — about 16 seconds per 1,000 games on `Level_01`, against 1 to 3 seconds.
-7. **Every crate falls; there is no fixed blocker.** Stone (stays put) and chains (lock a tile in place) both need tiles to slide in diagonally underneath a fixed slot, which gravity does not do. They are not built.
-8. **The crate, strong crate and ice sprites are generated placeholders**, and the board has no background, so a hole is only visible as a missing tile.
+7. **A tile in flight does not wait for the one ahead of it.** Each view follows its own path at the same time, so during a long diagonal refill two tiles can briefly overlap on screen.
+8. **The crate, strong crate, ice, stone and chain sprites are generated placeholders**, and the board has no background, so a hole is only visible as a missing tile.
 9. **People can only play through Play it yourself.** The swipe `InputSystem` stays disabled otherwise, so it does not compete with a bot.
 10. **Speed is global.** It uses `Time.timeScale`, so anything else that runs on game time speeds up with it.
 11. **The designer's test looks at one level on its own.** It uses a fresh crowd with no frustration, so a level can test well and still lose tired players when it sits late in a hard game. Only running a month shows that.
@@ -574,7 +577,7 @@ Behaviours visible in the current code that are worth knowing before extending i
 - **New board action** — implement `ICommand`, run it from `GameSimulation`, and report its effect in `CascadeStep` so the view can show it.
 - **New bot** — implement `IBot` (or extend `ScoringBot` and write only `Score`), then add it to `BotStrategy` and `BotFactory`.
 - **New level** — create a `LevelData` asset and assign it to `GameController.level`.
-- **New obstacle** — add it at the end of `TileType`, then decide each row of the obstacle table in section 3 and put the rule in the matching system. Map a sprite on `GameController`.
+- **New obstacle** — add it at the end of `TileType`, then decide each column of the obstacle table in section 3 and put the rule in the matching system: swapping in `MoveFinder`, breaking in `MatchSystem` / `GameSimulation.ResolveStep`, and whether it blocks falls in `GravitySystem.IsFixed`. Map a sprite on `GameController`.
 - **New goal type** — `LevelGoal` only knows "collect a colour"; other goals need a new field there and a rule in `LevelProgress`.
 
 ## 14. Version control

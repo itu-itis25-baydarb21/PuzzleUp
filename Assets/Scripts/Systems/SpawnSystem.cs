@@ -12,9 +12,6 @@ namespace Match3Engine.Systems
         // A seeded generator, so the same seed always produces the same tiles
         private System.Random random;
 
-        // The slots I filled in my last spawn pass, column by column from bottom to top
-        public List<Vector2Int> LastSpawned { get; private set; } = new List<Vector2Int>();
-
         private List<TileType> candidates = new List<TileType>();
 
         public SpawnSystem(BoardModel boardModel, TileType[] types, System.Random seededRandom)
@@ -25,24 +22,12 @@ namespace Match3Engine.Systems
             random = seededRandom;
         }
 
-        public void SpawnTiles()
+        // Puts a random tile from the level's colours into one slot, and says which it was
+        public TileType SpawnAt(int x, int y)
         {
-            LastSpawned.Clear();
-
-            // I need to fill any empty spots left behind by gravity
-            for (int x = 0; x < board.Width; x++)
-            {
-                for (int y = 0; y < board.Height; y++)
-                {
-                    if (board.GetTile(x, y) == TileType.None)
-                    {
-                        // Picking a random tile type from my available list
-                        TileType randomType = availableTypes[random.Next(availableTypes.Length)];
-                        board.SetTile(x, y, randomType);
-                        LastSpawned.Add(new Vector2Int(x, y));
-                    }
-                }
-            }
+            TileType randomType = availableTypes[random.Next(availableTypes.Length)];
+            board.SetTile(x, y, randomType);
+            return randomType;
         }
 
         // Deals random tiles over the whole board, never placing a third tile in a row.

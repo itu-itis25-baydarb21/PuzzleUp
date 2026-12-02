@@ -54,6 +54,13 @@ namespace Match3Engine.Simulation
                     continue;
                 }
 
+                // A chain goes on the layer over the tiles; it locks whatever tile is dealt there
+                if (obstacle.type == TileType.Chain)
+                {
+                    Board.SetChain(obstacle.position.x, obstacle.position.y, true);
+                    continue;
+                }
+
                 // Anything else in this list is ignored; slots off the board are ignored by SetTile
                 if (!TileTypes.IsObstacle(obstacle.type)) continue;
 
@@ -95,6 +102,7 @@ namespace Match3Engine.Simulation
                 {
                     boardCopy.SetTile(x, y, Board.GetTile(x, y));
                     boardCopy.SetIce(x, y, Board.HasIce(x, y));
+                    boardCopy.SetChain(x, y, Board.HasChain(x, y));
                 }
             }
 
@@ -122,8 +130,9 @@ namespace Match3Engine.Simulation
             {
                 TileType type = Board.GetTile(pos.x, pos.y);
 
-                // A strong crate only gets weaker, so it does nothing for a goal yet
-                if (type == TileType.Crate2 || type == TileType.Crate3) continue;
+                // A strong crate only gets weaker, and a chained tile only loses its chain,
+                // so neither does anything for a goal yet
+                if (type == TileType.Crate2 || type == TileType.Crate3 || Board.HasChain(pos.x, pos.y)) continue;
 
                 destroyedPerType[(int)type]++;
                 if (Board.HasIce(pos.x, pos.y)) destroyedPerType[(int)TileType.Ice]++;
@@ -280,9 +289,17 @@ namespace Match3Engine.Simulation
 
             // Recording what is about to be destroyed, before the types are wiped
             List<Vector2Int> hitCrates = new List<Vector2Int>();
+            List<Vector2Int> hitChains = new List<Vector2Int>();
             foreach (Vector2Int pos in result.matchedTiles)
             {
                 TileType type = Board.GetTile(pos.x, pos.y);
+
+                // A chained tile survives: the hit only breaks its chain
+                if (Board.HasChain(pos.x, pos.y))
+                {
+                    hitChains.Add(pos);
+                    continue;
+                }
 
                 // A strong crate survives the hit as a weaker crate
                 if (type == TileType.Crate2 || type == TileType.Crate3)
@@ -304,6 +321,7 @@ namespace Match3Engine.Simulation
             }
 
             foreach (Vector2Int pos in hitCrates) result.matchedTiles.Remove(pos);
+            foreach (Vector2Int pos in hitChains) result.matchedTiles.Remove(pos);
 
             foreach (var special in result.specialsToCreate)
             {
@@ -319,14 +337,14 @@ namespace Match3Engine.Simulation
                 step.damaged.Add(new PlacedTile(pos, weaker));
             }
 
-            Run(new GravityCommand(gravitySystem));
-            step.falls.AddRange(gravitySystem.LastMoves);
-
-            Run(new SpawnCommand(spawnSystem));
-            foreach (Vector2Int pos in spawnSystem.LastSpawned)
+            foreach (Vector2Int pos in hitChains)
             {
-                step.spawns.Add(new PlacedTile(pos, Board.GetTile(pos.x, pos.y)));
+                Board.SetChain(pos.x, pos.y, false);
+                step.chainsBroken.Add(pos);
             }
+
+            Run(new RefillCommand(gravitySystem, spawnSystem));
+            step.refill.AddRange(gravitySystem.LastRefill);
 
             return step;
         }
@@ -359,7 +377,9 @@ namespace Match3Engine.Simulation
                 for (int y = 0; y < Board.Height; y++)
                 {
                     TileType type = Board.GetTile(x, y);
-                    if (TileTypes.IsObstacle(type)) continue;
+
+                    // Obstacles, chained tiles and sealed-off gaps all stay where they are
+                    if (TileTypes.IsObstacle(type) || type == TileType.None || Board.HasChain(x, y)) continue;
 
                     slots.Add(new Vector2Int(x, y));
                     tiles.Add(type);

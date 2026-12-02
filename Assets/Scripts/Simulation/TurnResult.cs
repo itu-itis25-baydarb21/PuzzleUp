@@ -36,11 +36,12 @@ namespace Match3Engine.Simulation
         // Slots whose ice broke
         public List<Vector2Int> iceBroken = new List<Vector2Int>();
 
-        // Surviving tiles falling into the gaps, in the order they happened
-        public List<TileMove> falls = new List<TileMove>();
+        // Chains that broke; the tiles they held stay where they are
+        public List<Vector2Int> chainsBroken = new List<Vector2Int>();
 
-        // New tiles and the slots they end up in, column by column from bottom to top
-        public List<PlacedTile> spawns = new List<PlacedTile>();
+        // How the board filled up again, in order: tiles falling or sliding, and new tiles arriving.
+        // A tile can appear in several events, for example spawned and then slid diagonally.
+        public List<RefillEvent> refill = new List<RefillEvent>();
     }
 
     // Everything that happened in one move. The simulation has already applied all of it;
