@@ -12,6 +12,9 @@ namespace Match3Engine.Studio
         [Tooltip("Paid every time a level is tested in the designer.")]
         [Min(0f)] public float testCost = 3f;
 
+        [Tooltip("Paid every time the designer asks for suggestions, which tries many variations of the level.")]
+        [Min(0f)] public float suggestCost = 6f;
+
         [Tooltip("Paid to add a level to the game.")]
         [Min(0f)] public float publishCost = 10f;
 

@@ -62,6 +62,11 @@ namespace Match3Engine.Designer
         [SerializeField] private UnityEngine.UI.Button studioButton;
         [SerializeField] private UnityEngine.UI.Button playButton;
 
+        [Header("Suggestions")]
+        [SerializeField] private UnityEngine.UI.Button suggestButton;
+        [SerializeField] private TMP_Text suggestButtonLabel;
+        [SerializeField] private SuggestionPanel suggestions;
+
         // The colours a level can use, in the order they are switched on
         private static readonly TileType[] palette =
         {
@@ -105,6 +110,7 @@ namespace Match3Engine.Designer
             foreach (Stepper goal in goalSteppers) goal.Changed += value => OnLevelEdited();
 
             testButton.onClick.AddListener(TestLevel);
+            suggestButton.onClick.AddListener(Suggest);
             watchButton.onClick.AddListener(WatchLevel);
             playerButton.onClick.AddListener(NextPlayer);
             backButton.onClick.AddListener(Show);
@@ -114,6 +120,7 @@ namespace Match3Engine.Designer
 
             testButtonLabel.text = "Test level\n" + Dollars(studio.Rules.testCost);
             publishButtonLabel.text = "Publish\n" + Dollars(studio.Rules.publishCost);
+            suggestButtonLabel.text = "Suggest\n" + Dollars(studio.Rules.suggestCost);
 
             for (int i = 0; i < goalIcons.Length; i++)
             {
@@ -138,7 +145,12 @@ namespace Match3Engine.Designer
             // Starting from the last design if there is one, otherwise from the scene's level
             string json = File.Exists(SavePath) ? File.ReadAllText(SavePath) : JsonUtility.ToJson(gameController.level);
             JsonUtility.FromJsonOverwrite(json, level);
+            ReadObstacles();
+        }
 
+        // Rebuilds my slot-by-slot obstacle map from the level's obstacle list
+        private void ReadObstacles()
+        {
             obstacles.Clear();
             if (level.obstacles != null)
             {
@@ -417,8 +429,42 @@ namespace Match3Engine.Designer
             playerButtonLabel.text = "Player:\n" + playerNames[playerIndex];
         }
 
+        // ---------- Suggestions ----------
+
+        // Pays for the advisor and lets it try variations of the level
+        private void Suggest()
+        {
+            if (!HasGoal()) return;
+
+            if (!studio.TrySpend(studio.Rules.suggestCost))
+            {
+                ShowMessage("Not enough money for suggestions.");
+                return;
+            }
+            ShowMoney();
+
+            StopTest();
+            suggestions.Open(level);
+        }
+
+        // Turns the design into the suggested variation. Its numbers were just measured, so they
+        // are shown as the level's results straight away.
+        public void ApplySuggestion(LevelData suggested, LevelReport report, string description)
+        {
+            StopTest();
+
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(suggested), level);
+            ReadObstacles();
+            ShowLevel();
+            SaveLevel();
+
+            ShowReport(report);
+            verdictText.text = "Applied: " + description + ". " + verdictText.text;
+        }
+
         private void WatchLevel()
         {
+            suggestions.Close();
             if (!HasGoal()) return;
 
             StopTest();
@@ -434,6 +480,7 @@ namespace Match3Engine.Designer
         // A real person plays the level, and every attempt goes into the playtest log
         private void PlayLevel()
         {
+            suggestions.Close();
             if (!HasGoal()) return;
 
             StopTest();
@@ -496,6 +543,7 @@ namespace Match3Engine.Designer
 
         public void Hide()
         {
+            suggestions.Close();
             designerScreen.SetActive(false);
         }
     }
