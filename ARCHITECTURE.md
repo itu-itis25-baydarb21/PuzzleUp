@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 80 edit-mode tests that run whole games with no scene |
+| Tests | 106 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -49,7 +49,10 @@ Assets/
 │   │   ├── LevelAnalyzer.cs      Runs a population through a level; LevelReport, PlayerPopulation
 │   │   ├── CohortSimulation.cs   A group of new players going through a whole game; CohortReport
 │   │   ├── LevelVerdict.cs       One-line rating of a report
-│   │   └── LevelAdvisor.cs       Suggestions: variants of a level, AdvisorRun, scoring
+│   │   ├── LevelAdvisor.cs       Suggestions: variants of a level, AdvisorRun, scoring
+│   │   ├── ObstaclePlacer.cs     Heat map from bot games; where new obstacles should go; the no-sealing check
+│   │   ├── ModelCalibrator.cs    Fits skill, buying and patience to real players
+│   │   └── Stats.cs              95% confidence intervals: Wilson for rates, normal for means
 │   ├── Studio/                   The company layer
 │   │   ├── StudioSettings.cs     ScriptableObject with the studio's rules and prices
 │   │   ├── StudioState.cs        Money, month, published levels, last month's numbers (pure C#)
@@ -57,7 +60,9 @@ Assets/
 │   ├── Playtest/                 Real people playing: the log, the session, the summary
 │   │   ├── PlaytestLog.cs        CSV of attempts plus each tested level as JSON
 │   │   ├── HumanPlaytest.cs      MonoBehaviour: a person plays, is offered moves, can give up
-│   │   └── PlaytestAnalysis.cs   Turns the log into per-level HumanSummary
+│   │   ├── PlaytestSession.cs    A user test: fixed levels in rotating order, a survey after each
+│   │   ├── PlaytestExport.cs     One-file bundle of the log for participants to send back
+│   │   └── PlaytestAnalysis.cs   Turns the log into per-level HumanSummary and SurveySummary
 │   ├── Designer/                 The in-game level editor (uGUI)
 │   │   ├── LevelDesigner.cs      The designer screen: edit, test, suggest, watch
 │   │   ├── SuggestionPanel.cs    The suggestions overlay with Apply buttons
@@ -66,6 +71,7 @@ Assets/
 │   │   ├── BoardView.cs          Grid of TileViews, camera fitting
 │   │   ├── TileView.cs           One tile: eased slides, drops, pops, squash and wobble
 │   │   ├── BoardEffects.cs       Pooled particles, power-up beams and rings, camera shake, confetti
+│   │   ├── GameAudio.cs          Sounds, synthesised at start-up: swap, match, crate, power-ups, win, lose
 │   │   ├── Ease.cs               Easing curves and a tween coroutine
 │   │   ├── LevelHud.cs           Moves, goals and result text (uGUI + TextMesh Pro)
 │   │   └── WatchControls.cs      Speed, skip and play-again buttons
@@ -73,9 +79,10 @@ Assets/
 │       ├── Bots.cs               IBot, the four strategies, SkillBot, BotFactory
 │       ├── BatchRunner.cs        Plays a level many times and collects the results
 │       └── BotPlayer.cs          MonoBehaviour: a bot playing the level on screen
-├── Editor/                       Menu commands: Puzzle Up > Run Bot Batch, Run Player Model
-├── Tests/EditMode/               GameSimulationTests, BotTests, ObstacleTests, PlayerModelTests, LevelVerdictTests, StudioTests + test assembly definition
-├── Levels/                       Level_01 (plain board), Level_02 (crates and holes; the one the scene loads), Examples/ (easy, medium, hard)
+├── Plugins/WebGL/PlaytestDownload.jslib   Lets a browser build save the playtest log as a download
+├── Editor/                       Menu commands: Puzzle Up > Run Bot Batch, Run Player Model, Playtest Report, Calibrate, Import Participant Files
+├── Tests/EditMode/               Simulation, bots, obstacles, player model, verdict, advisor, obstacle placer, calibration, studio, playtest and statistics tests + test assembly definition
+├── Levels/                       Level_01 (plain board), Level_02 (crates and holes; the one the scene loads), Examples/ (easy, medium, hard), Test/ (the four user-test levels)
 ├── Settings/                     PlayerModel.asset (the player model's numbers), Studio.asset (the studio's rules)
 ├── TextMesh Pro/                 TMP essential resources (imported package content)
 ├── InputSystem_Actions.inputactions   Unity default asset; not used by game code
@@ -385,6 +392,25 @@ Every number above is a field on `PlayerModelSettings`, a `ScriptableObject`. Th
 
 This is the shape the game is built on: the easy level earns nothing, the hard one loses almost everyone, and the one in between makes the money at the cost of some players.
 
+### How sure the numbers are
+Every figure comes from a few hundred simulated players, so it carries noise: run the same level with another crowd and it moves. `LevelReport` keeps what each player spent (`revenueByPlayer`) and gives each headline figure with its 95% confidence interval (`Stats`):
+
+- **Rates** (first-try pass, players lost) use the Wilson score interval, which stays inside 0–100% and behaves at small samples and at rates near 0 or 1, unlike the textbook ±1.96 standard errors.
+- **Revenue** is a mean of what each player spent, with a normal-approximation interval.
+
+The designer shows them as "Revenue per 100 players: 9.0 ± 1.5", and the Run Player Model table has the same margins. The playtest report gives each real-player rate with its interval too, which is the honest way to show 12 people.
+
+### Calibrating against people
+**Puzzle Up → Calibrate Player Model from Playtests** fits the model to the playtest log (`ModelCalibrator`). Every level played by at least three people takes part; each candidate setting is judged by running the model on those very levels with 150 players, weighting each level by how many people played it. Three numbers are fitted one after another, each against the behaviour it controls most directly:
+
+| Fitted | Matched to | Search |
+|---|---|---|
+| Average skill | first-try pass rate | 0.05 to 0.95 in steps of 0.05, least squared error |
+| Both buy chances, scaled together | share of near-miss offers people accepted | the ratio of the people's rate to the model's; skipped if nobody was offered |
+| Patience range, shifted as a whole | how often people pressed "I'd stop playing here" | −1.5 to +4 in steps of 0.5 |
+
+The result is saved as `Assets/Settings/PlayerModel_Calibrated.asset`; the original is never changed, so switching the designer and studio to the fitted model is a deliberate step. `Playtests/Calibration.md` lists what changed and, level by level, the people's rates (with intervals) against the model before and after. A fit should be checked on a level that was left out of it.
+
 ## 8. Level designer
 
 The screen the game opens on, and the place the core loop happens: **edit the level → test it on the simulated players → read the result → adjust → watch a bot play it**. It is uGUI on its own canvas, drawn over the board.
@@ -414,7 +440,10 @@ A goal's stepper is locked at 0 when the level cannot supply it: a colour that i
 | Moves | ±1, ±2, ±3, and ×0.65, ×0.8, ×1.2 (big steps for a level that is far off, where a step of one changes nothing) |
 | Goals, all together | ×0.75, ×1.25, ×1.5; colour goals stay in fives, obstacle goals stay within what the level has |
 | Colours | one fewer, one more (goals on a colour that leaves play are dropped) |
-| Obstacles | remove all of one kind (each kind present); add two stones in the middle |
+| Obstacles | remove all of one kind (each kind present) |
+| New obstacles | 2 stones, 4 crates, 4 ice, 2 chains, each on the busiest free slots (below) |
+
+**Where new obstacles go** (`ObstaclePlacer`). An obstacle matters most where the play happens, so before the crowd plays, `AdvisorRun` plays 24 bot games (the model's strategy) and counts how often each slot was cleared or hit: the heat map. Each kind is then placed on the hottest free slots, in mirrored pairs (column *x* and its mirror on the same row) so the board stays symmetrical. A placement is refused if it would seal part of the board: the board is emptied and refilled with the game's own `GravitySystem` and `SpawnSystem`, and any slot left empty can never be refilled. Only stones and chains can seal, since crates fall and ice sits under the tiles. The description names the slots, counted from the top left as a person reads the grid, for example "Add 2 stones where play is busiest (row 4: columns 3, 6)", and Apply puts them on the grid.
 
 Variants are ranked by `LevelAdvisor.Score` = revenue per 100 players − 0.3 × percent of players lost, so a change that earns a little more but drives players away does not win. A variant that turns out identical to another is skipped. The level copies made for a run are destroyed once it is closed or a suggestion is applied.
 
@@ -440,7 +469,19 @@ A reusable minus / value / plus control with `min`, `max` and `step`. `Changed` 
 - **After a loss** the person can press Play Again or **I'd stop playing here**, which logs a `gave_up` row and returns to the designer.
 - One session (one press of the button) counts as one player. A new person should start a new session.
 
-**Puzzle Up → Playtest Report** (editor menu) groups the log by level and session (`PlaytestAnalysis`), runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSV. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
+### A user test (`PlaytestSession`)
+**User test** on the studio screen runs the fixed test for one participant, so the device can be handed over:
+
+1. An intro page with the participant number and how to play.
+2. The four levels in `Assets/Levels/Test/`, the same for everyone. The order is the list turned round by one place per participant (`OrderFor`), so across participants every level is played first, second, third and fourth equally often and learning does not favour any one of them.
+3. Each level ends on a win, on "I'd stop playing here", or after 5 lost attempts. Then two questions, both 1 to 5: how hard it was and how much fun it was. Both must be answered to go on.
+4. A thank-you page.
+
+The attempts go to the usual log, under a session named after the participant and the level's place in their order (`P07-3f9a-2`). The answers go to `Playtest/survey.csv`. Participant numbers count up on the device (`participants.txt`); a browser build can be given one in its link, `index.html?p=7`. Four random letters are added, so two people who are each "participant 1" in their own browsers stay apart. The designer's **Test level** button loads the same four levels one after another, for looking at them in the editor.
+
+**For people who play in a browser** (WebGL build), the log lives in the browser's own storage, out of reach. **Save my answers** on the thank-you page downloads all of it (attempts, survey and the levels) as one text file, through `Plugins/WebGL/PlaytestDownload.jslib`, for the participant to send back. On a desktop it writes the same file into the data folder. **Puzzle Up → Import Participant Files...** merges a folder of those files into this computer's log, skipping rows it already has, so the report and the calibration include everyone.
+
+**Puzzle Up → Playtest Report** (editor menu) groups the log by level and session (`PlaytestAnalysis`), runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's average difficulty and fun are given for each level. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
 
 ## 9. Studio
 
@@ -470,17 +511,23 @@ flowchart LR
 | New players in month 1 | 200 |
 | Next month's new players | This month's × a factor from 0.6 (everyone quit) to 1.4 (everyone finished the game), kept between 50 and 600 |
 | Longest game | 15 levels |
+| Running costs | $4 in month 1, $1 more every month after |
+| Players who finished the game | Wait for new levels. In a month with new ones they come back and play only those; in a month without, half of them stop waiting. |
+| Goal | $150 at the end of a month, by the end of month 12 |
+| Bankrupt | Money below zero at the end of a month. Only Start a new studio helps. |
 
 Testing costs money so that a level cannot be tuned by endless free trial and error. Watching a bot play is free. Ad income means a game that only keeps its players still earns a little, so an easy game is poor rather than dead.
 
+The last four rules keep money a constraint. Without them, income grew with every level and every player while costs stayed fixed, and after a few decent levels nothing was at stake. Rising running costs mean a studio has to keep growing. Waiting players mean a game that stops getting new levels loses its most loyal players. The goal gives a run an end, and bankruptcy gives it a way to fail.
+
 ### `StudioState`
-Plain serializable data with the rules applied to it: `money`, `month`, `cohortSize`, the published `levels` (each stored as JSON), and last month's per-level `LevelStats`. `TrySpend`, `PublishBlocker` / `Publish` and `ApplyMonth(report, rules)` are the only ways it changes. `ApplyMonth` books sales and ad income, records the funnel, sets next month's cohort from retention and advances the month.
+Plain serializable data with the rules applied to it: `money`, `month`, `cohortSize`, the published `levels` (each stored as JSON), and last month's per-level `LevelStats`. `TrySpend`, `PublishBlocker` / `Publish` and `ApplyMonth(report, rules)` are the only ways it changes. `ApplyMonth(report, rules, returning)` books sales and ad income from new and returning players, pays the running cost, records the funnel, updates the waiting players, checks bankruptcy and the goal, sets next month's cohort from retention, and advances the month. The waiting players are a count plus `levelsPlayedByWaiting`, the number of levels they have all played; `HasNewLevelsForWaiting` says whether there is something for them.
 
 ### `StudioScreen`
 The home screen and the owner of the state. It loads `studio.json` from `Application.persistentDataPath` on start and saves after every change. It shows money, month and new players, a table of the game level by level (players who reached it, passed, quit, and sales, from last month), and a summary line.
 
 - **Design a level** opens the designer. The designer asks this screen for money (`TrySpend`) when testing and calls `Publish` when publishing.
-- **Run a month** rebuilds the levels from JSON and runs a `CohortSimulation` in a coroutine, a few players per frame with a progress percentage, then applies the result. The cohort's seed comes from the month number, so a given month of a given game always plays out the same.
+- **Run a month** rebuilds the levels from JSON and runs a `CohortSimulation` of the new players and, if there are new levels for them, a second one of the waiting players on the new levels only, in a coroutine, a few players per frame with a progress percentage, then applies the result. The cohort's seed comes from the month number, so a given month of a given game always plays out the same.
 - **Start a new studio** wipes the save back to the starting money with no levels.
 
 ## 10. View
@@ -516,6 +563,9 @@ The board sits on a sky-gradient backdrop (a sprite parented to the camera and f
 ### `BoardEffects`
 One `ParticleSystem` (always running, fed only by `Emit`) and a small pool of sprite renderers for beams and rings, all made at start-up from a generated soft-circle sprite, so nothing is instantiated per event. Colours per tile type are set in the Inspector. `Shake` moves the camera and returns it to where it was; `GameController.StartLevel` calls `ResetCamera` before re-centring.
 
+### `GameAudio`
+Every sound is synthesised in code when the game starts (`AudioClip.Create`), so there are no audio files: a pop for a match, a click for a swap, a knock for a crate or chain, a whoosh for a rocket, a thump for TNT, a run of rising notes for a colour bomb, a short fanfare for a win and two falling notes for a loss. Each chain reaction plays the match a semitone higher, as in Candy Crush. Eight `AudioSource`s take turns, so each sound keeps its own pitch. The same sound is not restarted within 50 ms, so a fast bot does not stack it into a roar. A clip set in the Inspector replaces the synthesised one, which is how real recordings would go in. `GameController` adds the component itself if none is assigned; `Muted` is saved in `PlayerPrefs`.
+
 ### `TileView`
 Holds a `SpriteRenderer`. `UpdateVisuals` assigns the sprite and rescales it to fit 0.88 of a cell regardless of source size, and cancels any running effect. It has two ways of moving:
 
@@ -541,7 +591,7 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 | `EventSystem` | EventSystem, `InputSystemUIInputModule` | Needed for the UI buttons |
 | `Board` | Transform only | Parent for instantiated tiles |
 | `HudCanvas` | Canvas, CanvasScaler, GraphicRaycaster, `LevelHud`, `WatchControls` | Screen Space Overlay, scales with screen size (1080×1920 reference). Children: `MovesText`, `GoalsText`, `WatchBar` (speed, skip and edit buttons), `BotLabel`, `ResultPanel` → `ResultText`, `AgainButton` |
-| `DesignerCanvas` | Canvas (sorting order 10), CanvasScaler, GraphicRaycaster, `LevelDesigner`, `StudioScreen` | Two opaque full-screen children, one shown at a time: `StudioScreen` (stats, level table, Design / Run a month / reset) and `Screen`, the designer (board grid, steppers, Test / Player / Watch, Back to studio / Publish, results) |
+| `DesignerCanvas` | Canvas (sorting order 10), CanvasScaler, GraphicRaycaster, `LevelDesigner`, `StudioScreen`, `HumanPlaytest`, `SuggestionPanel`, `PlaytestSession` | Two opaque full-screen children, one shown at a time: `StudioScreen` (stats, level table, Design / Run a month, User test / reset) and `Screen`, the designer (board grid, steppers, Test / Suggest / Player / Watch, Back to studio / Play it yourself / Publish / Test level, results). Over them, hidden until needed: `SuggestionPanel`, and the user test's `PlaytestIntro`, `PlaytestSurvey` (two rows of five buttons, `Difficulty1`–`5` and `Fun1`–`5`) and `PlaytestThanks` |
 
 `GameController` points at `Assets/Levels/Level_02.asset`. This is what the designer starts from the first time; after that it loads the saved design. Published levels live in the studio's save, not in assets.
 
@@ -553,13 +603,16 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 
 `tileSprites` on `GameController` has ten mappings — the five colours, the four power-ups and the crate. A hole has no sprite; it shows as a gap.
 
+### The browser build
+**Build Profiles → Web**, or `unity command build run --target WebGL --output-path Builds/WebGL --confirm true` after switching the platform. The player settings are set for the user test: a portrait 540 × 960 canvas, and gzip compression with the decompression fallback on, so the build runs from any static web host (itch.io, GitHub Pages, a university server) without special server headers. `Builds/` is ignored by git. Give each participant the link with their number, `.../index.html?p=7`, and ask for the file **Save my answers** downloads.
+
 ## 12. Known limitations
 
 Behaviours visible in the current code that are worth knowing before extending it:
 
 1. **Power-ups do not chain.** A power-up caught in another explosion is simply removed without firing.
 2. **ColorBomb + power-up** destroys only tiles of that power-up's type, since the swapped tile's type is used as the target "colour".
-3. **The game layer is minimal** — one level with a move limit and collect goals, and a text HUD. There is no audio and no win or lose condition for the studio itself. The design being edited and the studio's state are saved; there is one save.
+3. **There is one save.** The design being edited and the studio's state are saved, with no slots.
 4. **A shuffle is not animated.** The board is simply repainted in its new arrangement.
 5. **The bot comparison only appears in the Console.** The designer shows the player model's numbers, but the per-strategy bot table is still an editor menu.
 6. **The look-ahead bot is slow** compared with the others — about 16 seconds per 1,000 games on `Level_01`, against 1 to 3 seconds.
@@ -569,17 +622,17 @@ Behaviours visible in the current code that are worth knowing before extending i
 10. **Speed is global.** It uses `Time.timeScale`, so anything else that runs on game time speeds up with it.
 11. **The designer's test looks at one level on its own.** It uses a fresh crowd with no frustration, so a level can test well and still lose tired players when it sits late in a hard game. Only running a month shows that.
 12. **Extra moves exist only in the headless model.** Nothing on screen offers or shows a purchase.
-13. **The model's numbers are first guesses.** They produce the intended shape but have not been tuned against anything.
+13. **The model's numbers are first guesses until a calibration has been run.** The calibrator needs a real user test, at least three people per level, to mean anything.
 14. **The designer is laid out for a portrait screen.** It is a single 1080 × 1920 column; a wide Game view squeezes it.
 15. **The verdict thresholds are first guesses**, like the rest of the player model's numbers.
 16. **The designer has no automated tests.** Its rating rules do; the screen itself was checked by driving it in the editor.
 17. **Published levels cannot be edited, reordered or removed.** The only way back is to start a new studio.
-18. **The economy is unbalanced.** Costs are fixed while income grows with every level and every player, so after a few decent levels money stops being a constraint.
-19. **Every month's crowd is drawn the same way.** The mix of skill, patience and spending does not shift over time, and players from earlier months do not come back for new levels.
+18. **The economy's new rules are first guesses too.** Running costs, waiting players and the goal are tuned by feel, not against a target curve.
+19. **Every month's crowd is drawn the same way.** The mix of skill, patience and spending does not shift over time. Returning players are drawn fresh from the same mix, although those who finished a game are in truth more skilled and patient than average.
 20. **Months vary by luck.** With a few hundred players and under one in ten buying, the same level can earn noticeably more or less from one month to the next.
-21. **The player model has not been checked against real people yet.** Play it yourself and the playtest report are the tools for that; the comparison only means something with real sessions, and spending and quitting are stated choices, not real behaviour.
+21. **The player model has not been checked against real people yet.** The user test, the report and the calibrator are the tools for that; spending and quitting stay stated choices, not real behaviour.
 22. **Human play has no automated tests.** The log format and the summary do; the screen was checked by driving it in the editor.
-23. **There is no sound.** Every effect is visual only.
+23. **The sounds are synthesised placeholders**, and there is no music. There is no mute button on screen yet; `GameAudio.Muted` exists for one.
 24. **The backdrop, cells, badge and tick are generated placeholders**, like the crate and ice sprites.
 25. **The look and feel have no automated tests.** They were checked by capturing the effects in the editor.
 
