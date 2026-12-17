@@ -112,7 +112,6 @@ namespace Match3Engine.Tests
             Assert.That(descriptions, Has.Some.StartsWith("Goals ×0.75"));
             Assert.That(descriptions, Has.Some.StartsWith("Colours 5 → 4"));
             Assert.That(descriptions, Has.Some.EqualTo("Remove all crates"));
-            Assert.That(descriptions, Has.Some.EqualTo("Add 2 stones in the middle"));
         }
 
         [Test]
@@ -125,7 +124,9 @@ namespace Match3Engine.Tests
             AdvisorRun second = new AdvisorRun(level, settings, 40);
             second.RunToEnd();
 
-            Assert.That(first.StepsDone, Is.EqualTo(first.Variants.Count * 40));
+            Assert.That(first.StepsDone, Is.EqualTo(ObstaclePlacer.HeatGames + first.Variants.Count * 40));
+            Assert.That(first.StepsDone, Is.EqualTo(first.TotalSteps));
+            Assert.That(first.Variants.FindAll(v => v.description.StartsWith("Add ")), Is.Not.Empty, "No obstacle placement was tried.");
             for (int i = 0; i < first.Variants.Count; i++)
             {
                 Assert.That(first.Variants[i].report.players, Is.EqualTo(40));

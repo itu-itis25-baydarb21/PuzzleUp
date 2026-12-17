@@ -88,11 +88,17 @@ namespace Match3Engine.Players
                 Add(variants, level, "Remove all " + KindName(kind));
             }
 
-            // Obstacles: put two stones in the middle, if those slots are free
-            LevelData withStones = Copy(original);
-            if (AddMiddleStones(withStones)) Add(variants, withStones, "Add 2 stones in the middle");
-
+            // New obstacles are added later, by AddPlacements, once bots have shown where the play happens
             return variants;
+        }
+
+        // Adds the obstacle placements proposed from a heat map; returns how many were new
+        public static int AddPlacements(List<LevelVariant> variants, LevelData original, float[,] heat)
+        {
+            int before = variants.Count;
+            foreach (KeyValuePair<string, LevelData> proposal in ObstaclePlacer.Propose(original, heat))
+                Add(variants, proposal.Value, proposal.Key);
+            return variants.Count - before;
         }
 
         // The best variants that beat the level as it is, best first
@@ -220,24 +226,6 @@ namespace Match3Engine.Players
             level.goals = goals.ToArray();
         }
 
-        private static bool AddMiddleStones(LevelData level)
-        {
-            int y = level.height / 2;
-            Vector2Int left = new Vector2Int(level.width / 2 - 1, y);
-            Vector2Int right = new Vector2Int(level.width / 2, y);
-
-            List<LevelObstacle> obstacles = new List<LevelObstacle>(level.obstacles ?? new LevelObstacle[0]);
-            foreach (LevelObstacle obstacle in obstacles)
-            {
-                if (obstacle.position == left || obstacle.position == right) return false;
-            }
-
-            obstacles.Add(new LevelObstacle { position = left, type = TileType.Stone });
-            obstacles.Add(new LevelObstacle { position = right, type = TileType.Stone });
-            level.obstacles = obstacles.ToArray();
-            return true;
-        }
-
         // How many of a goal's obstacle the level starts with
         private static int Supply(LevelData level, TileType goalType)
         {
@@ -284,13 +272,23 @@ namespace Match3Engine.Players
     {
         public List<LevelVariant> Variants { get; private set; }
 
-        public int TotalSteps => Variants.Count * population.Count;
+        // First a few bot games for the heat map, then every variant with the whole crowd. Until the
+        // heat map is done, the obstacle placements it leads to are counted as the most there can be.
+        public int TotalSteps => HeatGames + (Variants.Count + (heatDone ? 0 : ObstaclePlacer.MaxProposals)) * population.Count;
         public int StepsDone { get; private set; }
-        public bool IsDone => StepsDone >= TotalSteps;
+        public bool IsDone => heatDone && playerSteps >= Variants.Count * population.Count;
+
+        // The slot-by-slot heat map from the bot games, once they are done
+        public float[,] Heat { get; private set; }
+
+        private int HeatGames => ObstaclePlacer.HeatGames;
 
         private readonly List<PlayerProfile> population;
         private readonly PlayerModelSettings settings;
         private readonly int seed;
+        private int heatGamesPlayed;
+        private bool heatDone;
+        private int playerSteps;
 
         public AdvisorRun(LevelData level, PlayerModelSettings modelSettings, int players, int runSeed = 1)
         {
@@ -298,16 +296,33 @@ namespace Match3Engine.Players
             seed = runSeed;
             population = PlayerPopulation.Generate(modelSettings, players, runSeed);
             Variants = LevelAdvisor.MakeVariants(level);
+            Heat = new float[level.width, level.height];
         }
 
         public void Step()
         {
             if (IsDone) return;
 
-            int variant = StepsDone / population.Count;
-            int player = StepsDone % population.Count;
+            if (!heatDone)
+            {
+                ObstaclePlacer.PlayHeatGame(Variants[0].level, settings.strategy, seed + 500000 + heatGamesPlayed, Heat);
+                heatGamesPlayed++;
+                StepsDone++;
+
+                if (heatGamesPlayed >= HeatGames)
+                {
+                    ObstaclePlacer.Average(Heat, HeatGames);
+                    LevelAdvisor.AddPlacements(Variants, Variants[0].level, Heat);
+                    heatDone = true;
+                }
+                return;
+            }
+
+            int variant = playerSteps / population.Count;
+            int player = playerSteps % population.Count;
 
             LevelAnalyzer.SimulatePlayer(Variants[variant].level, population[player], settings, seed + player * 1000, Variants[variant].report);
+            playerSteps++;
             StepsDone++;
         }
 
