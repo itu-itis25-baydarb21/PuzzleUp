@@ -32,6 +32,7 @@ namespace Match3Engine.EditorTools
             StringBuilder report = new StringBuilder();
             report.AppendLine("Player model - " + settings.populationSize + " players per level"
                 + (usingDefaults ? " (default settings; no asset at " + settingsPath + ")" : " (settings from " + settingsPath + ")"));
+            report.AppendLine("Each ± is the 95% confidence margin from this many players.");
             report.AppendLine();
             report.AppendLine(Row("Level", "First try", "Attempts", "Revenue", "Quit", "Near miss"));
             report.AppendLine(Row("", "pass", "to pass", "per 100", "", "of fails"));
@@ -46,10 +47,10 @@ namespace Match3Engine.EditorTools
 
                     report.AppendLine(Row(
                         levels[i].name,
-                        Percent(result.FirstAttemptPassRate),
+                        Percent(result.FirstAttemptPassRate) + "±" + Percent(result.FirstAttemptPassEstimate.Margin).TrimEnd('%'),
                         result.AverageAttemptsToPass.ToString("0.0", CultureInfo.InvariantCulture),
-                        result.RevenuePer100Players.ToString("0.0", CultureInfo.InvariantCulture),
-                        Percent(result.QuitRate),
+                        result.RevenuePer100Players.ToString("0.0", CultureInfo.InvariantCulture) + "±" + result.RevenuePer100Estimate.Margin.ToString("0.0", CultureInfo.InvariantCulture),
+                        Percent(result.QuitRate) + "±" + Percent(result.QuitEstimate.Margin).TrimEnd('%'),
                         Percent(result.NearMissShare)));
                 }
             }
@@ -92,7 +93,7 @@ namespace Match3Engine.EditorTools
 
         private static string Row(string level, string firstTry, string attempts, string revenue, string quit, string nearMiss)
         {
-            return level.PadRight(18) + firstTry.PadLeft(10) + attempts.PadLeft(10) + revenue.PadLeft(10) + quit.PadLeft(7) + nearMiss.PadLeft(11);
+            return level.PadRight(18) + firstTry.PadLeft(10) + attempts.PadLeft(10) + revenue.PadLeft(12) + quit.PadLeft(9) + nearMiss.PadLeft(11);
         }
     }
 }

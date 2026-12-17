@@ -12,6 +12,9 @@ namespace Match3Engine.Core
         // A second layer under the tiles: which slots have ice
         private bool[,] ice;
 
+        // A layer over the tiles: which slots are chained in place
+        private bool[,] chain;
+
         public BoardModel(int width, int height)
         {
             Width = width;
@@ -20,6 +23,7 @@ namespace Match3Engine.Core
             // Initialize the grid based on the given dimensions
             grid = new TileType[width, height];
             ice = new bool[width, height];
+            chain = new bool[width, height];
 
             InitializeEmptyBoard();
         }
@@ -61,6 +65,17 @@ namespace Match3Engine.Core
         {
             if (IsValidPosition(x, y))
                 ice[x, y] = hasIce;
+        }
+
+        public bool HasChain(int x, int y)
+        {
+            return IsValidPosition(x, y) && chain[x, y];
+        }
+
+        public void SetChain(int x, int y, bool chained)
+        {
+            if (IsValidPosition(x, y))
+                chain[x, y] = chained;
         }
 
         // Checking bounds to prevent out of range exceptions during cascades or swaps

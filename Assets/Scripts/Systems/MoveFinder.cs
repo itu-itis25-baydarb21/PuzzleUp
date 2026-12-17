@@ -38,6 +38,10 @@ namespace Match3Engine.Systems
         public bool IsValidMove(Vector2Int a, Vector2Int b)
         {
             if (!board.IsValidPosition(a.x, a.y) || !board.IsValidPosition(b.x, b.y)) return false;
+
+            // A chained tile is locked in place: it can be matched into, but never moved or tapped
+            if (board.HasChain(a.x, a.y) || board.HasChain(b.x, b.y)) return false;
+
             if (a == b) return powerUpSystem.IsPowerUp(board.GetTile(a.x, a.y));
             if (Mathf.Abs(a.x - b.x) + Mathf.Abs(a.y - b.y) != 1) return false;
 

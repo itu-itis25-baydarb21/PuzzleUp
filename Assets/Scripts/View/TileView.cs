@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using Match3Engine.Core;
 
@@ -32,6 +33,9 @@ namespace Match3Engine.View
         private Coroutine feelRoutine;
 
         public bool IsDropping { get; private set; }
+
+        // Where a drop is headed, one slot after another: straight falls and diagonal slides
+        private readonly List<Vector2> dropPath = new List<Vector2>();
 
         public void UpdateVisuals(TileType type, Sprite sprite)
         {
@@ -88,8 +92,18 @@ namespace Match3Engine.View
         // Falling down to a slot from wherever I currently am
         public void DropToPosition(Vector2 targetPos)
         {
+            DropAlong(new List<Vector2> { targetPos });
+        }
+
+        // Falling through a list of slots in turn, gathering speed like a real fall
+        public void DropAlong(List<Vector2> path)
+        {
+            if (path.Count == 0) return;
+
             StopSlide();
-            targetPosition = targetPos;
+            dropPath.Clear();
+            dropPath.AddRange(path);
+            targetPosition = path[path.Count - 1];
             dropSpeed = 0f;
             IsDropping = true;
         }
@@ -149,17 +163,35 @@ namespace Match3Engine.View
             if (!IsDropping) return;
 
             dropSpeed = Mathf.Min(dropSpeed + dropAcceleration * Time.deltaTime, maxDropSpeed);
-            float newY = transform.position.y - dropSpeed * Time.deltaTime;
+            float travel = dropSpeed * Time.deltaTime;
 
-            // Landed on my slot
-            if (newY <= targetPosition.y)
+            Vector2 position = transform.position;
+            while (travel > 0f && dropPath.Count > 0)
             {
-                newY = targetPosition.y;
+                Vector2 next = dropPath[0];
+                float distance = Vector2.Distance(position, next);
+
+                if (travel < distance)
+                {
+                    position = Vector2.MoveTowards(position, next, travel);
+                    travel = 0f;
+                }
+                else
+                {
+                    // Reached this slot; carry on towards the next one with what is left
+                    position = next;
+                    travel -= distance;
+                    dropPath.RemoveAt(0);
+                }
+            }
+
+            transform.position = new Vector3(position.x, position.y, transform.position.z);
+
+            if (dropPath.Count == 0)
+            {
                 IsDropping = false;
                 Land();
             }
-
-            transform.position = new Vector3(targetPosition.x, newY, transform.position.z);
         }
 
         // A squash on landing, wider and shorter, springing back

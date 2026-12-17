@@ -255,17 +255,11 @@ namespace Match3Engine.Tests
                         foreach (PlacedTile tile in step.specials)
                             copy[tile.position.x, tile.position.y] = tile.type;
 
-                        foreach (TileMove fall in step.falls)
+                        foreach (RefillEvent refill in step.refill)
                         {
-                            Assert.That(copy[fall.to.x, fall.to.y], Is.EqualTo(TileType.None), "A tile fell into an occupied slot, seed " + seed);
-                            copy[fall.to.x, fall.to.y] = copy[fall.from.x, fall.from.y];
-                            copy[fall.from.x, fall.from.y] = TileType.None;
-                        }
-
-                        foreach (PlacedTile tile in step.spawns)
-                        {
-                            Assert.That(copy[tile.position.x, tile.position.y], Is.EqualTo(TileType.None), "A tile spawned into an occupied slot, seed " + seed);
-                            copy[tile.position.x, tile.position.y] = tile.type;
+                            Assert.That(copy[refill.to.x, refill.to.y], Is.EqualTo(TileType.None), "A tile landed in an occupied slot, seed " + seed);
+                            copy[refill.to.x, refill.to.y] = refill.spawned ? refill.type : copy[refill.from.x, refill.from.y];
+                            if (!refill.spawned) copy[refill.from.x, refill.from.y] = TileType.None;
                         }
                     }
 

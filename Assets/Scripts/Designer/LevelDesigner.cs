@@ -62,6 +62,17 @@ namespace Match3Engine.Designer
         [SerializeField] private UnityEngine.UI.Button studioButton;
         [SerializeField] private UnityEngine.UI.Button playButton;
 
+        [Header("Suggestions")]
+        [SerializeField] private UnityEngine.UI.Button suggestButton;
+        [SerializeField] private TMP_Text suggestButtonLabel;
+        [SerializeField] private SuggestionPanel suggestions;
+
+        [Header("Test levels")]
+        [Tooltip("The fixed set used for user tests. The button loads them into the designer one after another.")]
+        [SerializeField] private LevelData[] presetLevels;
+        [SerializeField] private UnityEngine.UI.Button presetButton;
+        [SerializeField] private TMP_Text presetButtonLabel;
+
         // The colours a level can use, in the order they are switched on
         private static readonly TileType[] palette =
         {
@@ -72,6 +83,9 @@ namespace Match3Engine.Designer
         private static readonly string[] playerNames = { "Weak", "Average", "Strong" };
         private static readonly float[] playerSkills = { 0.25f, 0.5f, 0.8f };
         private int playerIndex = 1;
+
+        // The preset the button loads next
+        private int presetIndex;
 
         // Colour goals go up in fives, so the top of their range is a multiple of five
         private const int maxColourGoal = 95;
@@ -105,15 +119,19 @@ namespace Match3Engine.Designer
             foreach (Stepper goal in goalSteppers) goal.Changed += value => OnLevelEdited();
 
             testButton.onClick.AddListener(TestLevel);
+            suggestButton.onClick.AddListener(Suggest);
             watchButton.onClick.AddListener(WatchLevel);
             playerButton.onClick.AddListener(NextPlayer);
             backButton.onClick.AddListener(Show);
             publishButton.onClick.AddListener(PublishLevel);
             studioButton.onClick.AddListener(BackToStudio);
             playButton.onClick.AddListener(PlayLevel);
+            if (presetButton != null) presetButton.onClick.AddListener(LoadNextPreset);
+            ShowPresetChoice();
 
             testButtonLabel.text = "Test level\n" + Dollars(studio.Rules.testCost);
             publishButtonLabel.text = "Publish\n" + Dollars(studio.Rules.publishCost);
+            suggestButtonLabel.text = "Suggest\n" + Dollars(studio.Rules.suggestCost);
 
             for (int i = 0; i < goalIcons.Length; i++)
             {
@@ -138,13 +156,18 @@ namespace Match3Engine.Designer
             // Starting from the last design if there is one, otherwise from the scene's level
             string json = File.Exists(SavePath) ? File.ReadAllText(SavePath) : JsonUtility.ToJson(gameController.level);
             JsonUtility.FromJsonOverwrite(json, level);
+            ReadObstacles();
+        }
 
+        // Rebuilds my slot-by-slot obstacle map from the level's obstacle list
+        private void ReadObstacles()
+        {
             obstacles.Clear();
             if (level.obstacles != null)
             {
                 foreach (LevelObstacle obstacle in level.obstacles)
                 {
-                    if (TileTypes.IsObstacle(obstacle.type) || obstacle.type == TileType.Ice)
+                    if (TileTypes.IsObstacle(obstacle.type) || obstacle.type == TileType.Ice || obstacle.type == TileType.Chain)
                         obstacles[obstacle.position] = obstacle.type;
                 }
             }
@@ -226,12 +249,14 @@ namespace Match3Engine.Designer
 
             int crateCount = 0;
             int iceCount = 0;
+            int stoneCount = 0;
             List<LevelObstacle> obstacleList = new List<LevelObstacle>();
             foreach (KeyValuePair<Vector2Int, TileType> obstacle in obstacles)
             {
                 obstacleList.Add(new LevelObstacle { position = obstacle.Key, type = obstacle.Value });
                 if (TileTypes.IsCrate(obstacle.Value)) crateCount++;
                 if (obstacle.Value == TileType.Ice) iceCount++;
+                if (obstacle.Value == TileType.Stone) stoneCount++;
             }
             level.obstacles = obstacleList.ToArray();
 
@@ -243,6 +268,7 @@ namespace Match3Engine.Designer
 
                 if (type == TileType.Crate) goalSteppers[i].SetRange(0, crateCount);
                 else if (type == TileType.Ice) goalSteppers[i].SetRange(0, iceCount);
+                else if (type == TileType.Stone) goalSteppers[i].SetRange(0, stoneCount);
                 else goalSteppers[i].SetRange(0, System.Array.IndexOf(level.availableTileTypes, type) >= 0 ? maxColourGoal : 0);
 
                 if (goalSteppers[i].Value > 0) goals.Add(new LevelGoal { type = type, amount = goalSteppers[i].Value });
@@ -286,7 +312,7 @@ namespace Match3Engine.Designer
         // What a slot can be, in the order tapping goes through them. None is a plain tile.
         private static readonly TileType[] cellCycle =
         {
-            TileType.None, TileType.Crate, TileType.Crate2, TileType.Crate3, TileType.Ice, TileType.Hole
+            TileType.None, TileType.Crate, TileType.Crate2, TileType.Crate3, TileType.Ice, TileType.Stone, TileType.Chain, TileType.Hole
         };
 
         // Tapping a slot moves it to the next kind, and back round to a plain tile
@@ -308,7 +334,7 @@ namespace Match3Engine.Designer
             TileType type;
             obstacles.TryGetValue(position, out type);
 
-            if (TileTypes.IsCrate(type) || type == TileType.Ice)
+            if (TileTypes.IsCrate(type) || type == TileType.Ice || type == TileType.Stone || type == TileType.Chain)
             {
                 cell.image.sprite = gameController.GetSpriteForType(type);
                 cell.image.type = UnityEngine.UI.Image.Type.Simple;
@@ -386,11 +412,16 @@ namespace Match3Engine.Designer
         {
             CultureInfo culture = CultureInfo.InvariantCulture;
 
+            // Each figure comes from a few hundred simulated players, so it carries its 95% margin
+            Estimate firstTry = report.FirstAttemptPassEstimate;
+            Estimate revenue = report.RevenuePer100Estimate;
+            Estimate lost = report.QuitEstimate;
+
             resultsText.text =
-                "First-try pass: " + (report.FirstAttemptPassRate * 100f).ToString("0", culture) + "%\n" +
+                "First-try pass: " + (firstTry.value * 100f).ToString("0", culture) + "% ± " + (firstTry.Margin * 100f).ToString("0", culture) + "\n" +
                 "Attempts to pass: " + report.AverageAttemptsToPass.ToString("0.0", culture) + "\n" +
-                "Revenue per 100 players: " + report.RevenuePer100Players.ToString("0.0", culture) + "\n" +
-                "Players lost: " + (report.QuitRate * 100f).ToString("0", culture) + "%";
+                "Revenue per 100 players: " + revenue.value.ToString("0.0", culture) + " ± " + revenue.Margin.ToString("0.0", culture) + "\n" +
+                "Players lost: " + (lost.value * 100f).ToString("0", culture) + "% ± " + (lost.Margin * 100f).ToString("0", culture);
 
             verdictText.text = LevelVerdict.Describe(LevelVerdict.Rate(report));
         }
@@ -414,8 +445,68 @@ namespace Match3Engine.Designer
             playerButtonLabel.text = "Player:\n" + playerNames[playerIndex];
         }
 
+        // ---------- Suggestions ----------
+
+        // Pays for the advisor and lets it try variations of the level
+        private void Suggest()
+        {
+            if (!HasGoal()) return;
+
+            if (!studio.TrySpend(studio.Rules.suggestCost))
+            {
+                ShowMessage("Not enough money for suggestions.");
+                return;
+            }
+            ShowMoney();
+
+            StopTest();
+            suggestions.Open(level);
+        }
+
+        // Turns the design into the suggested variation. Its numbers were just measured, so they
+        // are shown as the level's results straight away.
+        public void ApplySuggestion(LevelData suggested, LevelReport report, string description)
+        {
+            StopTest();
+
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(suggested), level);
+            ReadObstacles();
+            ShowLevel();
+            SaveLevel();
+
+            ShowReport(report);
+            verdictText.text = "Applied: " + description + ". " + verdictText.text;
+        }
+
+        // Replaces the design with the next of the fixed test levels; free, since it is only loading
+        private void LoadNextPreset()
+        {
+            if (presetLevels == null || presetLevels.Length == 0) return;
+
+            StopTest();
+            suggestions.Close();
+
+            LevelData preset = presetLevels[presetIndex];
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(preset), level);
+            ReadObstacles();
+            ShowLevel();
+            SaveLevel();
+
+            ShowMessage("Loaded test level " + (presetIndex + 1) + " of " + presetLevels.Length + ": " + preset.name + ".");
+
+            presetIndex = (presetIndex + 1) % presetLevels.Length;
+            ShowPresetChoice();
+        }
+
+        private void ShowPresetChoice()
+        {
+            if (presetButtonLabel == null || presetLevels == null || presetLevels.Length == 0) return;
+            presetButtonLabel.text = "Test level\n" + (presetIndex + 1) + " / " + presetLevels.Length;
+        }
+
         private void WatchLevel()
         {
+            suggestions.Close();
             if (!HasGoal()) return;
 
             StopTest();
@@ -431,6 +522,7 @@ namespace Match3Engine.Designer
         // A real person plays the level, and every attempt goes into the playtest log
         private void PlayLevel()
         {
+            suggestions.Close();
             if (!HasGoal()) return;
 
             StopTest();
@@ -493,6 +585,7 @@ namespace Match3Engine.Designer
 
         public void Hide()
         {
+            suggestions.Close();
             designerScreen.SetActive(false);
         }
     }

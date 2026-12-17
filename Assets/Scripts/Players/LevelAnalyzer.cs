@@ -21,6 +21,9 @@ namespace Match3Engine.Players
         public int purchases;
         public float revenue;
 
+        // What each player spent, in the order they played; for the uncertainty of the revenue
+        public List<float> revenueByPlayer = new List<float>();
+
         // Times extra moves were offered after a near miss, bought or not
         public int nearMissOffers;
 
@@ -44,6 +47,19 @@ namespace Match3Engine.Players
 
         public float AverageAttemptsToPass => passed > 0 ? (float)attemptsByPassers / passed : 0f;
         public float RevenuePer100Players => players > 0 ? revenue * 100f / players : 0f;
+
+        // The same figures with their 95% confidence intervals, for showing how sure they are
+        public Estimate FirstAttemptPassEstimate => Stats.Proportion(passedOnFirstAttempt, players);
+        public Estimate QuitEstimate => Stats.Proportion(quit, players);
+
+        public Estimate RevenuePer100Estimate
+        {
+            get
+            {
+                Estimate perPlayer = Stats.Mean(revenueByPlayer);
+                return new Estimate { value = perPlayer.value * 100f, low = perPlayer.low * 100f, high = perPlayer.high * 100f };
+            }
+        }
 
         public float AverageMovesLeftOnWin
         {
@@ -129,6 +145,7 @@ namespace Match3Engine.Players
             System.Random decisions = new System.Random(Seeds.Mix(playerSeed, 15));
 
             report.players++;
+            float spent = 0f;
 
             for (int attempt = 1; attempt <= settings.maxAttempts; attempt++)
             {
@@ -152,6 +169,7 @@ namespace Match3Engine.Players
                     purchasesThisAttempt++;
                     report.purchases++;
                     report.revenue += settings.extraMovesPrice;
+                    spent += settings.extraMovesPrice;
 
                     game.AddMoves(settings.extraMoves);
                     BatchRunner.PlayToEnd(game, bot);
@@ -166,6 +184,7 @@ namespace Match3Engine.Players
 
                     // Winning is a relief, but a hard-won level still leaves a mark
                     frustration *= settings.frustrationKeptAfterWin;
+                    report.revenueByPlayer.Add(spent);
                     return true;
                 }
 
@@ -181,13 +200,15 @@ namespace Match3Engine.Players
                 if (frustration > player.patience)
                 {
                     report.quit++;
+                    report.revenueByPlayer.Add(spent);
                     return false;
                 }
             }
 
             // Still stuck after every allowed attempt: nobody keeps going forever
             report.quit++;
-            return false;
+            report.revenueByPlayer.Add(spent);
+                    return false;
         }
     }
 }

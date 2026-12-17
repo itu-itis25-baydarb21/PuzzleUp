@@ -33,6 +33,26 @@ namespace Match3Engine.Playtest
         public float seconds;
     }
 
+    // A participant's answers after one level of a playtest session
+    public class SurveyRecord
+    {
+        public string time;
+        public int participant;
+        public string session;
+        public string levelKey;
+        public string levelDescription;
+
+        // Where in this participant's order the level came, from 1
+        public int position;
+
+        // How the level ended for them: "won", "gave_up" or "max_attempts"
+        public string outcome;
+
+        // From 1 (very easy / no fun) to 5 (very hard / great fun)
+        public int difficulty;
+        public int fun;
+    }
+
     // Reads and writes the playtest log: a CSV of attempts, plus each tested level as JSON
     // so the same level can be given to the simulated players later.
     public static class PlaytestLog
@@ -44,6 +64,81 @@ namespace Match3Engine.Playtest
         public static string Folder => Path.Combine(Application.persistentDataPath, "Playtest");
         public static string AttemptsPath => Path.Combine(Folder, "attempts.csv");
         public static string LevelPath(string key) => Path.Combine(Folder, "level_" + key + ".json");
+        public static string SurveyPath => Path.Combine(Folder, "survey.csv");
+        private static string ParticipantsPath => Path.Combine(Folder, "participants.txt");
+
+        public const string SurveyHeader = "time,participant,session,level_key,level,position,outcome,difficulty,fun";
+
+        // Hands out participant numbers 1, 2, 3... that survive between runs of the game
+        public static int NextParticipant()
+        {
+            Directory.CreateDirectory(Folder);
+
+            int last = 0;
+            if (File.Exists(ParticipantsPath)) int.TryParse(File.ReadAllText(ParticipantsPath).Trim(), NumberStyles.Integer, culture, out last);
+
+            int next = last + 1;
+            File.WriteAllText(ParticipantsPath, next.ToString(culture));
+            return next;
+        }
+
+        public static void AppendSurvey(SurveyRecord record)
+        {
+            Directory.CreateDirectory(Folder);
+
+            if (!File.Exists(SurveyPath)) File.WriteAllText(SurveyPath, SurveyHeader + "\n");
+            File.AppendAllText(SurveyPath, SurveyToCsv(record) + "\n");
+        }
+
+        public static string SurveyToCsv(SurveyRecord record)
+        {
+            return string.Join(",", new[]
+            {
+                record.time,
+                record.participant.ToString(culture),
+                record.session,
+                record.levelKey,
+                (record.levelDescription ?? "").Replace(',', ';'),
+                record.position.ToString(culture),
+                record.outcome,
+                record.difficulty.ToString(culture),
+                record.fun.ToString(culture)
+            });
+        }
+
+        public static SurveyRecord SurveyFromCsv(string line)
+        {
+            string[] parts = line.Split(',');
+            if (parts.Length < 9) return null;
+
+            SurveyRecord record = new SurveyRecord();
+            record.time = parts[0];
+            int.TryParse(parts[1], NumberStyles.Integer, culture, out record.participant);
+            record.session = parts[2];
+            record.levelKey = parts[3];
+            record.levelDescription = parts[4];
+            int.TryParse(parts[5], NumberStyles.Integer, culture, out record.position);
+            record.outcome = parts[6];
+            int.TryParse(parts[7], NumberStyles.Integer, culture, out record.difficulty);
+            int.TryParse(parts[8], NumberStyles.Integer, culture, out record.fun);
+            return record;
+        }
+
+        public static List<SurveyRecord> ReadSurveys(string path)
+        {
+            List<SurveyRecord> records = new List<SurveyRecord>();
+            if (!File.Exists(path)) return records;
+
+            foreach (string line in File.ReadAllLines(path))
+            {
+                if (line.Length == 0 || line.StartsWith("time,")) continue;
+
+                SurveyRecord record = SurveyFromCsv(line);
+                if (record != null) records.Add(record);
+            }
+
+            return records;
+        }
 
         public static void Append(PlaytestRecord record)
         {

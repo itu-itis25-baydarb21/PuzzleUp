@@ -108,9 +108,16 @@ namespace Match3Engine.Studio
             Refresh();
         }
 
+        // Hides both the studio and the designer, for a playtest session that takes over the screen
+        public void HideAll()
+        {
+            studioScreen.SetActive(false);
+            designer.Hide();
+        }
+
         private void OpenDesigner()
         {
-            if (monthRoutine != null) return;
+            if (monthRoutine != null || state.bankrupt) return;
 
             studioScreen.SetActive(false);
             designer.Show();
@@ -129,7 +136,7 @@ namespace Match3Engine.Studio
 
         private void RunMonth()
         {
-            if (monthRoutine != null || state.levels.Count == 0) return;
+            if (monthRoutine != null || state.levels.Count == 0 || state.bankrupt) return;
 
             monthRoutine = StartCoroutine(MonthRoutine());
         }
@@ -152,13 +159,24 @@ namespace Match3Engine.Studio
             CohortSimulation cohort = new CohortSimulation(levels, playerModel, state.cohortSize, state.month * 7919);
             System.Diagnostics.Stopwatch frameTimer = System.Diagnostics.Stopwatch.StartNew();
 
-            while (!cohort.IsDone)
+            // Players who finished the game before come back for the levels published since
+            CohortSimulation returning = null;
+            if (state.HasNewLevelsForWaiting)
             {
-                cohort.SimulateNextPlayer();
+                List<LevelData> newLevels = levels.GetRange(state.FirstNewLevelForWaiting, levels.Count - state.FirstNewLevelForWaiting);
+                returning = new CohortSimulation(newLevels, playerModel, state.waitingPlayers, state.month * 7919 + 1);
+            }
+
+            int total = cohort.PlayerCount + (returning != null ? returning.PlayerCount : 0);
+            while (!cohort.IsDone || (returning != null && !returning.IsDone))
+            {
+                if (!cohort.IsDone) cohort.SimulateNextPlayer();
+                else returning.SimulateNextPlayer();
 
                 if (frameTimer.ElapsedMilliseconds > 12)
                 {
-                    summaryText.text = "Month " + state.month + " in progress... " + (cohort.PlayersDone * 100 / cohort.PlayerCount) + "%";
+                    int done = cohort.PlayersDone + (returning != null ? returning.PlayersDone : 0);
+                    summaryText.text = "Month " + state.month + " in progress... " + (done * 100 / total) + "%";
                     yield return null;
                     frameTimer.Restart();
                 }
@@ -166,7 +184,7 @@ namespace Match3Engine.Studio
 
             foreach (LevelData level in levels) Destroy(level);
 
-            state.ApplyMonth(cohort.Report, rules);
+            state.ApplyMonth(cohort.Report, rules, returning != null ? returning.Report : null);
             Save();
 
             monthRoutine = null;
@@ -177,15 +195,15 @@ namespace Match3Engine.Studio
 
         private void SetButtons(bool on)
         {
-            designButton.interactable = on;
-            runButton.interactable = on && state.levels.Count > 0;
+            designButton.interactable = on && !state.bankrupt;
+            runButton.interactable = on && state.levels.Count > 0 && !state.bankrupt;
             resetButton.interactable = on;
         }
 
         private void Refresh()
         {
             moneyText.text = "Money\n" + Dollars(state.money);
-            monthText.text = "Month\n" + state.month;
+            monthText.text = "Month\n" + state.month + "\n<size=60%>Goal: " + Dollars(rules.goalMoney) + " by month " + rules.goalMonth + "</size>";
             playersText.text = "New players\n" + state.cohortSize;
 
             levelsText.text = DescribeLevels();
@@ -234,8 +252,23 @@ namespace Match3Engine.Studio
                     : "Run a month to see how players do.";
             }
 
-            return "Last month: " + state.lastStarted + " players started, " + state.lastFinished + " finished the game.\n"
-                + "Earned " + Dollars(state.lastSales) + " from sales and " + Dollars(state.lastAdIncome) + " from ads.";
+            StringBuilder text = new StringBuilder();
+
+            if (state.bankrupt) text.Append("<b>The studio ran out of money.</b> Reset to start again.\n\n");
+            else if (state.goalReached) text.Append("<b>Goal reached!</b> " + Dollars(rules.goalMoney) + " by month " + rules.goalMonth + ". Keep going for a bigger studio.\n\n");
+            else if (state.GoalMissed(rules)) text.Append("<b>Goal missed:</b> month " + rules.goalMonth + " is over. Keep going, or reset to try again.\n\n");
+
+            text.Append("Last month: " + state.lastStarted + " new players started, " + state.lastFinished + " finished the game.\n");
+
+            if (state.lastReturned > 0)
+                text.Append(state.lastReturned + " players came back for the new levels; " + state.lastReturnedFinished + " got through them.\n");
+            else if (state.lastStoppedWaiting > 0)
+                text.Append("No new levels: " + state.lastStoppedWaiting + " players stopped waiting and left.\n");
+
+            text.Append("Earned " + Dollars(state.lastSales) + " from sales and " + Dollars(state.lastAdIncome) + " from ads, paid " + Dollars(state.lastRunningCost) + " running costs.\n");
+            text.Append(state.waitingPlayers + " players are waiting for new levels. This month's running cost: " + Dollars(rules.RunningCostFor(state.month)) + ".");
+
+            return text.ToString();
         }
 
         private static string Dollars(float amount)

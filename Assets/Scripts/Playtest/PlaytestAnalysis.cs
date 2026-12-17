@@ -34,8 +34,42 @@ namespace Match3Engine.Playtest
         public float BuyRate => offers > 0 ? (float)purchases / offers : 0f;
     }
 
+    // What participants answered about one level
+    public class SurveySummary
+    {
+        public string levelKey;
+        public string levelDescription;
+        public List<float> difficulty = new List<float>();
+        public List<float> fun = new List<float>();
+
+        public int Answers => difficulty.Count;
+    }
+
     public static class PlaytestAnalysis
     {
+        // Groups survey answers by level
+        public static List<SurveySummary> SummarizeSurveys(List<SurveyRecord> records)
+        {
+            Dictionary<string, SurveySummary> byLevel = new Dictionary<string, SurveySummary>();
+            List<SurveySummary> summaries = new List<SurveySummary>();
+
+            foreach (SurveyRecord record in records)
+            {
+                SurveySummary summary;
+                if (!byLevel.TryGetValue(record.levelKey, out summary))
+                {
+                    summary = new SurveySummary { levelKey = record.levelKey, levelDescription = record.levelDescription };
+                    byLevel[record.levelKey] = summary;
+                    summaries.Add(summary);
+                }
+
+                summary.difficulty.Add(record.difficulty);
+                summary.fun.Add(record.fun);
+            }
+
+            return summaries;
+        }
+
         // Groups the log by level, then by session, and counts what happened
         public static List<HumanSummary> Summarize(List<PlaytestRecord> records, float nearMissProgress)
         {

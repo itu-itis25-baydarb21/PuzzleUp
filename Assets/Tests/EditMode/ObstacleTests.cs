@@ -270,19 +270,21 @@ namespace Match3Engine.Tests
                         foreach (PlacedTile tile in step.specials)
                             copy[tile.position.x, tile.position.y] = tile.type;
 
-                        foreach (TileMove fall in step.falls)
+                        foreach (RefillEvent refill in step.refill)
                         {
-                            Assert.That(copy[fall.to.x, fall.to.y], Is.EqualTo(TileType.None), "A tile fell into an occupied slot, seed " + seed);
-                            Assert.That(copy[fall.from.x, fall.from.y], Is.Not.EqualTo(H), "A hole fell, seed " + seed);
-                            copy[fall.to.x, fall.to.y] = copy[fall.from.x, fall.from.y];
-                            copy[fall.from.x, fall.from.y] = TileType.None;
-                        }
+                            Assert.That(copy[refill.to.x, refill.to.y], Is.EqualTo(TileType.None), "A tile landed in an occupied slot, seed " + seed);
 
-                        foreach (PlacedTile tile in step.spawns)
-                        {
-                            Assert.That(copy[tile.position.x, tile.position.y], Is.EqualTo(TileType.None), "A tile spawned into an occupied slot, seed " + seed);
-                            Assert.That(tile.type, Is.Not.EqualTo(C), "A crate was spawned, seed " + seed);
-                            copy[tile.position.x, tile.position.y] = tile.type;
+                            if (refill.spawned)
+                            {
+                                Assert.That(refill.type, Is.Not.EqualTo(C), "A crate was spawned, seed " + seed);
+                                copy[refill.to.x, refill.to.y] = refill.type;
+                            }
+                            else
+                            {
+                                Assert.That(copy[refill.from.x, refill.from.y], Is.Not.EqualTo(H), "A hole fell, seed " + seed);
+                                copy[refill.to.x, refill.to.y] = copy[refill.from.x, refill.from.y];
+                                copy[refill.from.x, refill.from.y] = TileType.None;
+                            }
                         }
                     }
 

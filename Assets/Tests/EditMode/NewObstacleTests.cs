@@ -227,14 +227,12 @@ namespace Match3Engine.Tests
                             ice[slot.x, slot.y] = false;
                         }
 
-                        foreach (TileMove fall in step.falls)
+                        foreach (RefillEvent refill in step.refill)
                         {
-                            Assert.That(tiles[fall.to.x, fall.to.y], Is.EqualTo(TileType.None), "A tile fell into an occupied slot, seed " + seed);
-                            tiles[fall.to.x, fall.to.y] = tiles[fall.from.x, fall.from.y];
-                            tiles[fall.from.x, fall.from.y] = TileType.None;
+                            Assert.That(tiles[refill.to.x, refill.to.y], Is.EqualTo(TileType.None), "A tile landed in an occupied slot, seed " + seed);
+                            tiles[refill.to.x, refill.to.y] = refill.spawned ? refill.type : tiles[refill.from.x, refill.from.y];
+                            if (!refill.spawned) tiles[refill.from.x, refill.from.y] = TileType.None;
                         }
-
-                        foreach (PlacedTile tile in step.spawns) tiles[tile.position.x, tile.position.y] = tile.type;
                     }
 
                     if (turn.shuffled) tiles = CopyTiles(sim.Board);
