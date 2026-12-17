@@ -50,7 +50,15 @@ namespace Match3Engine.Core
 
         [Tooltip("Particles, power-up effects and shake. Optional: the game plays without it.")]
         public BoardEffects effects;
+
+        [Tooltip("Sounds. If empty, one is added to this object, with every clip synthesised.")]
+        public GameAudio sounds;
         public TileSpriteMapping[] tileSprites;
+
+        private void Awake()
+        {
+            if (sounds == null) sounds = gameObject.AddComponent<GameAudio>();
+        }
 
         private void Start()
         {
@@ -160,6 +168,7 @@ namespace Match3Engine.Core
             bool tap = posA == posB;
             if (!tap)
             {
+                sounds.Swap();
                 boardView.SwapVisuals(posA, posB);
                 yield return new WaitForSeconds(0.25f);
             }
@@ -177,9 +186,9 @@ namespace Match3Engine.Core
             Progress.UseMove();
             levelHud.Refresh(Progress);
 
-            foreach (CascadeStep step in turn.steps)
+            for (int i = 0; i < turn.steps.Count; i++)
             {
-                yield return PlayStepRoutine(step);
+                yield return PlayStepRoutine(turn.steps[i], i);
             }
 
             if (turn.shuffled)
@@ -193,15 +202,25 @@ namespace Match3Engine.Core
             Progress.Evaluate();
             levelHud.Refresh(Progress);
 
-            if (Progress.State == LevelState.Won && effects != null)
-                effects.Celebrate(new Vector2((simulation.Board.Width - 1) / 2f, (simulation.Board.Height - 1) / 2f));
+            if (Progress.State == LevelState.Won)
+            {
+                sounds.Win();
+                if (effects != null) effects.Celebrate(new Vector2((simulation.Board.Width - 1) / 2f, (simulation.Board.Height - 1) / 2f));
+            }
+            else if (Progress.State == LevelState.Lost)
+            {
+                sounds.Lose();
+            }
 
             isBusy = false;
         }
 
         // Shows one cascade: tiles disappear, then the survivors and the new tiles fall together
-        private IEnumerator PlayStepRoutine(CascadeStep step)
+        // cascade counts the steps of one move from 0, so each chain reaction can sound a little higher
+        private IEnumerator PlayStepRoutine(CascadeStep step, int cascade)
         {
+            foreach (PlacedTile powerUp in step.activated) sounds.PowerUp(powerUp.type);
+
             // Power-ups go off first, each with its own effect, a beat before the tiles pop
             if (step.activated.Count > 0 && effects != null)
             {
@@ -223,6 +242,9 @@ namespace Match3Engine.Core
                 Progress.Collect(TileType.Ice);
             }
             levelHud.Refresh(Progress);
+
+            if (step.destroyed.Count > 0) sounds.Match(cascade);
+            if (step.damaged.Count > 0 || step.chainsBroken.Count > 0) sounds.CrateHit();
 
             boardView.ClearTiles(step.destroyed);
             boardView.ShowNewPowerUps(step.specials, GetSpriteForType);
