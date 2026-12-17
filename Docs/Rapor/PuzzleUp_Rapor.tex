@@ -1,0 +1,375 @@
+% Puzzle Up! - Proje ara raporu
+% Derleme: pdflatex PuzzleUp_Rapor.tex (iki kez; içindekiler için)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[turkish,shorthands=off]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\kod}[1]{\texttt{#1}}
+
+\title{\textbf{Puzzle Up!}\\[4pt]
+\large Simülasyon Tabanlı Bir Match-3 Stüdyo Oyunu\\[2pt]
+\normalsize Proje Ara Raporu}
+\author{[Ad Soyad] \\ [Öğrenci Numarası]}
+\date{Aralık 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Puzzle Up!, oyuncunun match-3 oynamadığı, bunun yerine bir match-3 oyunu yapan stüdyoyu yönettiği bir oyundur. Oyuncu seviye tasarlar; tasarlanan seviyeleri simüle edilmiş oyuncular (botlar) oynar. Seviye fazla kolaysa oyuncular para harcamadan geçer, fazla zorsa sıkılıp oyunu bırakır; gelir, ikisinin arasındaki dar bölgeden gelir. Bu raporda oyunun mimarisi, eşleştirme motoru ve engeller, bot stratejileri, Monte Carlo tabanlı oyuncu modeli, seviye tasarım ekranı, stüdyo katmanı, öneri sistemi ve gerçek kullanıcılarla test altyapısı anlatılmaktadır. Son bölümde modelin gerçek kullanıcı verisiyle doğrulanması ve öneri sisteminin doğrudan engel yerleştirmeye genişletilmesi için planlanan çalışmalar yer almaktadır.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%-----------------------------------------------------------------------
+\section{Giriş ve Oyun Fikri}
+
+Ücretsiz (free-to-play) match-3 oyunlarında gelirin önemli bir kısmı, oyuncunun bir seviyeyi \emph{neredeyse} kazandığı anlarda ek hamle satın almasından gelir. Bu da seviye zorluğunu bir denge problemine dönüştürür:
+
+\begin{itemize}
+  \item \textbf{Çok kolay seviye:} oyuncular ilk denemede geçer, kimse para harcamaz.
+  \item \textbf{Çok zor seviye:} oyuncular tekrar tekrar kaybeder ve sonunda oyunu bırakır.
+  \item \textbf{Dengeli seviye:} oyuncular kıl payı kaybeder, ek hamle satın alır ve oyunda kalır.
+\end{itemize}
+
+Puzzle Up!'ta oyuncunun görevi bu dengeyi bulmaktır. Oyuncu seviye tasarlar, seviyeyi simüle edilmiş oyunculara test ettirir, sonuçları (geçme oranı, gelir, kaybedilen oyuncu oranı) okur, seviyeyi düzenler ve oyununa ekler. Oyuncu hiçbir zaman match-3 oynamaz; yalnızca tasarlar ve botların oynamasını izler.
+
+Proje Unity 6 (6000.3.10f1) ve C\# ile geliştirilmiştir.
+
+%-----------------------------------------------------------------------
+\section{Sistem Mimarisi}
+
+Projenin temel tasarım kararı, \textbf{oyunun kendisinin görselden tamamen bağımsız saf veri ve kurallardan oluşması}dır. Tüm oyun kuralları sahneye, kareye (frame) ya da \kod{MonoBehaviour} bileşenlerine bağımlı olmayan düz C\# sınıflarında çalışır. Ekrandaki tahta, yalnızca simülasyonun raporladığı olayları canlandırarak tekrar oynatır.
+
+\begin{table}[h]
+\centering
+\caption{Ana katmanlar}
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Katman & Görevi \\
+\midrule
+\kod{Core} & Tahta verisi (\kod{BoardModel}), taş türleri, seviye verisi (\kod{LevelData}), hamle ve hedef takibi \\
+\kod{Simulation} & \kod{GameSimulation}: bir hamleyi tüm zincirleme patlamalarıyla birlikte anında çözer ve bir \kod{TurnResult} döndürür \\
+\kod{Systems} & Eşleşme bulma, güçlendirmeler, yerçekimi ve dolum, geçerli hamle bulma \\
+\kod{Commands} & Tahtayı değiştiren işlemler (takas, yok etme, dolum) \kod{ICommand} nesneleri olarak \\
+\kod{AI} & Bot stratejileri ve toplu oyun çalıştırıcı \\
+\kod{Players} & Oyuncu modeli, seviye analizi, kohort simülasyonu, öneri sistemi \\
+\kod{Studio} & Para, ay, yayınlanmış seviyeler, aylık oyuncu akışı \\
+\kod{Designer} & Oyun içi seviye tasarım ekranı ve öneri paneli \\
+\kod{Playtest} & Gerçek kullanıcı testleri için kayıt ve analiz \\
+\kod{View} & Tahta, taşlar, efektler ve arayüz \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Bu ayrımın sağladığı temel özellikler:
+
+\begin{itemize}
+  \item \textbf{Hız:} Görsel olmadan bir seviye saniyede yaklaşık 1000 kez oynatılabilir. Botlar ve oyuncu modeli bu sayede binlerce oyunu kısa sürede değerlendirir.
+  \item \textbf{Determinizm:} Her oyun tek bir tohum (seed) değerinden türetilen rastgele sayı üreteciyle çalışır. Aynı seviye, aynı tohum ve aynı hamleler her zaman aynı sonucu verir; böylece sonuçlar tekrarlanabilir ve hatalar yeniden üretilebilir.
+  \item \textbf{Bağımsız rastgelelik:} \kod{System.Random}'ın birbirine yakın tohumlar için birbirine bağlı sayılar ürettiği tespit edilmiştir. Bu nedenle her üreteç, tohumun bir karıştırma (hash) fonksiyonundan geçirilmiş hâliyle oluşturulur.
+  \item \textbf{Test edilebilirlik:} Tüm kurallar sahne açmadan otomatik testlerle denenebilir (Bölüm~\ref{sec:test}).
+\end{itemize}
+
+%-----------------------------------------------------------------------
+\section{Oyun Mekaniği}
+
+\subsection{Eşleşmeler ve güçlendirmeler}
+
+Aynı renkten en az üç taş yatay ya da dikey sıralandığında patlar. Kesişen sıralar tek grup olarak birleştirilir ve grubun şekline göre bir güçlendirme oluşur:
+
+\begin{table}[h]
+\centering
+\caption{Eşleşme kuralları}
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Eşleşme & Sonuç \\
+\midrule
+3'lü & Yalnızca temizlenir \\
+Yatay 4'lü & Dikey roket (sütunu temizler) \\
+Dikey 4'lü & Yatay roket (satırı temizler) \\
+L veya T şekli (5+ taş) & TNT ($3\times3$ alan) \\
+Düz 5'li & Renk topu (bir rengin tamamını temizler) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Roket yönü Candy Crush ve Royal Match'teki gibi eşleşmeye dik yönde çalışır. Güçlendirmeler bir taşla takas edilerek ya da \textbf{üzerine dokunularak} patlatılabilir. Tek başına dokunulan renk topu tahtada en çok bulunan rengi temizler.
+
+Seçilen bir takasın geçerli olması için takas edilen taşlardan birinin bir eşleşmenin parçası olması gerekir. Başlangıç tahtası hazır eşleşme içermeyecek ve en az bir geçerli hamle olacak şekilde dağıtılır. Geçerli hamle kalmadığında tahta karıştırılır.
+
+\subsection{Engeller}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Engel türleri}
+\begin{tabularx}{\textwidth}{@{}lLLL@{}}
+\toprule
+Engel & Davranış & Nasıl kırılır & Hedef olabilir mi \\
+\midrule
+Kasa & Taş gibi düşer, takas edilemez & Yanında eşleşme ya da üzerinde patlama & Evet \\
+Güçlü kasa ($\times2$, $\times3$) & Kasa gibi; her vuruşta bir kademe zayıflar & Kasa gibi & Tamamen kırılınca sayılır \\
+Buz & Taşın altında bir katman, hiç hareket etmez & Üstündeki taş yok edilince & Evet \\
+Taş & Sabit blok; içinden hiçbir şey düşemez & Kasa gibi & Evet \\
+Zincir & Altındaki taşı kilitler: takas edilemez, düşmez, ama eşleşmeye girebilir & Kilitli taş bir eşleşme ya da patlamaya dahil olunca; taş yerinde kalır & Hayır \\
+Delik & Tahtanın parçası değildir & Kırılmaz & Hayır \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Yerçekimi ve dolum}
+
+Sabit engeller (taş ve zincirli taşlar) altlarındaki boşlukların yukarıdan doldurulmasını engeller. Bu nedenle dolum algoritması, Candy Crush'taki gibi, hiçbir şey hareket edemeyene kadar şu üç adımı tekrarlar:
+
+\begin{enumerate}
+  \item \textbf{Düz düşüş:} Her sütunda boş hücreler, üstlerindeki en yakın taşı alır. Delikler atlanır; taş ya da zincirli taş aramayı durdurur.
+  \item \textbf{Yeni taşlar:} Üstü açık her sütunun boş hücrelerine yukarıdan yeni taş gelir.
+  \item \textbf{Çapraz kayma:} Yalnızca ilk iki adım bir şey yapamadığında, yukarıdan ulaşılamayan bir boşluk, çapraz üst komşusundan bir taş alır; ardından birinci adıma dönülür.
+\end{enumerate}
+
+Dolum sırasında gerçekleşen her düşüş, kayma ve yeni taş sıralı bir olay listesi olarak raporlanır. Ekranda her taş bu listeden kendi yolunu çıkarır ve onu izler; böylece çapraz kaymalar da canlandırılır.
+
+%-----------------------------------------------------------------------
+\section{Botlar}
+
+Bir bot, verilen tahta ve geçerli hamle listesinden bir hamle seçen bir fonksiyondur. Botlar yeni düşecek taşları göremez; ileriyi deneyen bot bile oyunun kopyasını kendi rastgele üreteciyle oynatır.
+
+\begin{table}[h]
+\centering
+\caption{Bot stratejileri}
+\begin{tabularx}{\textwidth}{@{}lL@{}}
+\toprule
+Bot & Seçim yöntemi \\
+\midrule
+Random & Rastgele geçerli bir hamle \\
+Greedy & Hemen en çok taşı yok eden hamle \\
+GoalAware & Puan $=10\times$(hedef taşları) $+\,5\times$(oluşan güçlendirme) $+$ (yok edilen taş) \\
+LookAhead & En iyi 6 adayı oyunun kopyasında oynatır, düşüşler dahil gerçek ilerlemeyi ve en iyi takip hamlesini değerlendirir \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Beceri (skill)}, 0 ile 1 arasında bir değerdir: beceri $s$ olan bir bot, her turda $s$ olasılıkla stratejisinin hamlesini, aksi hâlde rastgele bir hamleyi oynar. Böylece dört basit stratejiden sürekli bir oyuncu yeteneği aralığı elde edilir.
+
+\begin{table}[h]
+\centering
+\caption{Basit bir seviyede (8$\times$8, 5 renk, 20 hamle, 20 kırmızı + 20 mavi) 1000'er oyunluk sonuçlar}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Bot & Geçme oranı & Kazanınca kalan hamle \\
+\midrule
+Random & \%75,6 & 4,4 \\
+Greedy & \%97,4 & 8,2 \\
+GoalAware & \%99,9 & 9,1 \\
+LookAhead & \%100,0 & 10,6 \\
+GoalAware, beceri 0,25 & \%88,9 & 5,8 \\
+GoalAware, beceri 0,50 & \%96,2 & 6,9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Beceri arttıkça geçme oranı düzenli olarak artmaktadır. Bu seviyede rastgele oynayan botun bile \%75 oranında geçmesi, seviyenin oyunun mantığına göre fazla kolay olduğunu göstermektedir.
+
+%-----------------------------------------------------------------------
+\section{Oyuncu Modeli (Monte Carlo Simülasyonu)}
+
+Botlar ``bu seviye geçilebilir mi?'' sorusunu yanıtlar. Oyuncu modeli ise oyunun asıl sorusunu yanıtlar: \textbf{bu seviye ne kadar kazandırır ve kaç oyuncu kaybettirir?} Model, bir olasılık tablosu kurmak yerine her oyuncunun oyunlarını gerçekten oynatır ve sonuçları sayar (Monte Carlo simülasyonu).
+
+\subsection{Oyuncular}
+Her test, aşağıdaki özelliklere sahip 300 sanal oyuncu oluşturur:
+\begin{itemize}
+  \item \textbf{Beceri:} ortalaması 0,5, yayılımı 0,2 olan çan biçimli bir dağılım (0--1 aralığına kırpılır).
+  \item \textbf{Sabır:} 2 ile 5 arasında düzgün dağılım.
+  \item \textbf{Harcama tipi:} \%65 hiç ödemeyen, \%25 bazen ödeyen, \%10 sık ödeyen.
+\end{itemize}
+
+\subsection{Bir oyuncunun bir seviyedeki davranışı}
+\begin{enumerate}
+  \item Oyuncu, kendi becerisindeki bir botla seviyeyi oynar.
+  \item \textbf{Kazanırsa} seviyeyi geçer.
+  \item \textbf{Hedefin en az \%85'ini tamamlayıp kaybederse} (yakın kayıp), harcama tipine göre (0, 0,3 veya 0,8 olasılıkla) 1 dolara 5 ek hamle satın alabilir ve oynamaya devam eder.
+  \item \textbf{Kaybederse} hayal kırıklığı artar:
+  \[
+    \Delta F = 0{,}5 + 1{,}0 \times (1 - \text{ilerleme})
+  \]
+  Yani kötü bir kayıp, kıl payı bir kayıptan yaklaşık üç kat daha fazla hayal kırıklığı yaratır.
+  \item \textbf{Hayal kırıklığı sabrı aşarsa} oyuncu oyunu bırakır; aşmazsa yeni bir tahtada tekrar dener.
+  \item Kazanmak hayal kırıklığını yarıya indirir; bu, art arda gelen zor seviyelerin oyuncuyu yıpratmasını sağlar.
+\end{enumerate}
+
+\subsection{Sonuçlar}
+
+\begin{table}[h]
+\centering
+\caption{Üç örnek seviyede 300'er oyuncuyla model sonuçları}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Seviye & İlk denemede & Geçmek için & 100 oyuncu & Kaybedilen & Yakın kayıp \\
+ & geçme & deneme & başına gelir & oyuncu & (kayıplar içinde) \\
+\midrule
+Kolay (25 hamle) & \%100 & 1,0 & \$0,0 & \%0 & \%100 \\
+Orta (11 hamle) & \%38 & 2,1 & \$9,0 & \%15 & \%45 \\
+Zor (7 hamle, büyük hedef) & \%1 & 1,3 & \$0,3 & \%99 & \%2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sonuçlar oyunun dayandığı yapıyı doğrulamaktadır: kolay seviye hiç kazandırmaz, zor seviye neredeyse bütün oyuncuları kaybettirir, gelirin büyük kısmı ortadaki seviyeden gelir.
+
+%-----------------------------------------------------------------------
+\section{Seviye Tasarımcısı ve Stüdyo}
+
+\subsection{Seviye tasarım ekranı}
+Tasarımcı oyun içinde şunları ayarlar: tahta boyutu (5--10), renk sayısı (3--5), hamle sayısı (5--50), her renk ve her engel türü için hedef miktarı, ve hücre hücre engeller (dokunuldukça taş, kasa, güçlü kasa, buz, taş blok, zincir ve delik arasında değişir). Bir hedef, seviyenin karşılayamayacağı miktara ayarlanamaz.
+
+\begin{itemize}
+  \item \textbf{Test (\$3):} seviyeyi oyuncu modeliyle test eder; sonuçları ve tek satırlık bir değerlendirmeyi (çok kolay, ideal, maliyetli, çok zor) gösterir.
+  \item \textbf{Öneri (\$6):} Bölüm~\ref{sec:oneri}.
+  \item \textbf{İzle:} seçilen beceride (zayıf, ortalama, güçlü) bir botun seviyeyi animasyonlu oynamasını gösterir; hız ayarı (1$\times$, 2$\times$, 4$\times$) ve sonuna atlama vardır.
+  \item \textbf{Kendin oyna:} seviyeyi gerçek bir kişiye oynatır (Bölüm~\ref{sec:playtest}).
+  \item \textbf{Yayınla (\$10):} seviyeyi oyunun sonuna ekler.
+\end{itemize}
+
+Testin ücretli olması bilinçli bir tasarım kararıdır: aksi hâlde en iyi seviye, bedelsiz deneme-yanılma ile bulunabilirdi.
+
+\subsection{Stüdyo katmanı}
+Oyuncu \$30 ile başlar. ``Bir ay çalıştır'' denildiğinde yeni bir oyuncu grubu (ilk ay 200 kişi) oyunun bütün seviyelerini sırayla oynar; bir seviyede oyunu bırakan oyuncu sonrakileri görmez ve hayal kırıklığı seviyeden seviyeye taşınır. Gelir, ek hamle satışları ile her seviye başlangıcı için \$0,02 reklam gelirinden oluşur. Sonraki ayın oyuncu sayısı, oyunu bitiren oyuncu oranına göre 0,6 ile 1,4 arasında bir katsayıyla değişir (50--600 arasında sınırlanır). Örnek bir ilk ayda 200 oyuncudan 186'sı tek seviyelik oyunu bitirmiş, \$12 satış ve \$4 reklam geliri elde edilmiş ve sonraki ayın oyuncu sayısı 269'a çıkmıştır.
+
+%-----------------------------------------------------------------------
+\section{Öneri Sistemi}
+\label{sec:oneri}
+
+Öneri sistemi, tasarımcıya tahmine değil, \textbf{denenmiş} değişikliklere dayanan öneriler sunar. Mevcut seviyeden tek bir değişiklikle türetilen yaklaşık 18 varyasyon, aynı 150 sanal oyuncu ve aynı tohumlarla oynatılır; böylece farklar şanstan değil, değişikliğin kendisinden kaynaklanır.
+
+\begin{itemize}
+  \item Hamle: $\pm1$, $\pm2$, $\pm3$, ayrıca $\times0{,}65$, $\times0{,}8$, $\times1{,}2$ (hedeften çok uzak seviyeler için büyük adımlar)
+  \item Hedefler: $\times0{,}75$, $\times1{,}25$, $\times1{,}5$
+  \item Renk sayısı: $\pm1$
+  \item Her engel türünü tamamen kaldırma, ortaya iki taş blok ekleme
+\end{itemize}
+
+Varyasyonlar şu puanla sıralanır; mevcut seviyeden iyi olan en iyi üç tanesi, gerçek sayılarıyla ve tek dokunuşla uygulanabilir biçimde gösterilir:
+\[
+  S = R_{100} - 0{,}3 \times Q_{\%}
+\]
+Burada $R_{100}$ 100 oyuncu başına gelir, $Q_{\%}$ ise kaybedilen oyuncu yüzdesidir. Böylece biraz daha fazla kazandırıp çok oyuncu kaçıran bir değişiklik öne çıkmaz.
+
+\begin{table}[h]
+\centering
+\caption{Gerçek bir tasarım üzerinde sistemin önerileri}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & 100 oyuncu başına gelir & Kaybedilen oyuncu & İlk denemede geçme \\
+\midrule
+Seviyenin şu hâli & 15,3 & \%46 & \%15 \\
+Renk 5 $\rightarrow$ 4 & 10,0 & \%3 & \%67 \\
+Zincirleri kaldır & 21,3 & \%42 & \%17 \\
+Hamle 20 $\rightarrow$ 24 & 15,3 & \%24 & \%31 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Geliştirme sırasında yazılan testler, ilk sürümün yalnızca küçük adımlar denediği için hedeften çok uzak (örneğin aşırı kolay) seviyelerde hiçbir öneri bulamadığını ortaya çıkarmış; büyük adımlar bu nedenle eklenmiştir.
+
+%-----------------------------------------------------------------------
+\section{Gerçek Kullanıcı Testi Altyapısı}
+\label{sec:playtest}
+
+Oyuncu modelinin varsayımlarını gerçek insanlarla karşılaştırabilmek için ``Kendin oyna'' modu geliştirilmiştir:
+
+\begin{itemize}
+  \item Bir kişi seviyeyi kaydırarak ve dokunarak oynar. Her deneme bir CSV dosyasına kaydedilir: oturum, seviye, deneme numarası, sonuç, kalan ve kullanılan hamle, hedef ilerlemesi, ek hamle teklifi ve satın alma, süre.
+  \item Modeldeki eşikle aynı biçimde, hedefin \%85'i tamamlanıp kaybedildiğinde kişiye 5 ek hamle teklif edilir.
+  \item Kaybettikten sonra kişi tekrar deneyebilir ya da ``burada oyunu bırakırdım'' diyebilir.
+  \item Bir rapor aracı, aynı seviye için insan sonuçlarını model sonuçlarıyla yan yana koyar ve insanların ilk denemede geçme oranına en yakın bot becerisini bulur.
+\end{itemize}
+
+Satın alma ve bırakma kararları gerçek para içermez; bunlar kişinin \emph{beyan ettiği} tercihlerdir.
+
+%-----------------------------------------------------------------------
+\section{Görsel Tasarım ve Oyun Hissi}
+
+Royal Match ve Candy Crush örnek alınarak: gökyüzü degradeli arka plan, tahtanın şeklini takip eden çerçeve ve damalı hücreler, hamle rozeti ve simgeli hedefler; yumuşak takas, şişip küçülerek yok olan taşlar ve renkli parçacıklar, yere iniş esnemesi, büyüyerek ortaya çıkan güçlendirmeler, roket için ışın, TNT için halka, renk topu için hedeflere ışınlar, kamera sarsıntısı ve kazanınca konfeti eklenmiştir. Tüm efektler, her olayda yeni nesne oluşturmamak için havuzlanmış tek bir parçacık sistemi ve küçük bir sprite havuzu ile üretilir.
+
+%-----------------------------------------------------------------------
+\section{Doğrulama ve Testler}
+\label{sec:test}
+
+Proje, sahne açmadan tam oyunlar oynatan \textbf{80 otomatik test} içerir ve tamamı geçmektedir. Başlıca test grupları:
+
+\begin{itemize}
+  \item \textbf{Determinizm:} aynı tohum ve hamleler her zaman aynı oyunu üretir.
+  \item \textbf{Kural değişmezleri:} her hamleden sonra çözülmemiş eşleşme ve gereksiz boş hücre kalmaz; oyun devam ettiği sürece en az bir geçerli hamle vardır; oyun her zaman kazanma ya da kaybetmeyle biter.
+  \item \textbf{Tekrar oynatma testi:} Simülasyonun raporladığı her olay (yok etme, güçlendirme, hasar, buz ve zincir kırılması, düşüş, kayma, yeni taş) bir kopya tahtaya sırayla uygulanır ve sonucun gerçek tahtayla birebir aynı olduğu doğrulanır. Ekrandaki animasyonun doğruluğu bu teste dayanır.
+  \item \textbf{Engeller, botlar, oyuncu modeli, stüdyo hesapları, kullanıcı testi kayıtları ve öneri sistemi} için ayrı testler.
+\end{itemize}
+
+Ekranlar (tasarımcı, stüdyo, efektler) otomatik testlerle değil, Unity Editor'de oyun programatik olarak sürülerek ve ekran görüntüleri alınarak kontrol edilmiştir.
+
+%-----------------------------------------------------------------------
+\section{Sınırlılıklar}
+
+\begin{itemize}
+  \item \textbf{Oyuncu modeli henüz gerçek kullanıcılarla doğrulanmamıştır.} Beceri dağılımı, sabır, harcama oranları, yakın kayıp eşiği ve hayal kırıklığı katsayıları ilk tahminlerdir; istenen yapıyı üretirler ancak gerçek veriyle ayarlanmamışlardır.
+  \item \textbf{Sonuçlar gürültülüdür.} Birkaç yüz oyuncu ve onda birin altındaki satın alma oranıyla aynı seviyenin geliri testten teste belirgin biçimde değişebilir.
+  \item \textbf{Ekonomi dengesizdir:} maliyetler sabitken gelir her seviye ve oyuncuyla büyüdüğü için birkaç iyi seviyeden sonra para bir kısıt olmaktan çıkar.
+  \item Yayınlanmış seviyeler düzenlenemez; ses yoktur; bazı görseller yer tutucudur.
+\end{itemize}
+
+%-----------------------------------------------------------------------
+\section{Gelecek Çalışmalar}
+
+\subsection{Gerçek kullanıcılarla model doğrulama}
+
+Modelin verilerini doğrulamak için 10--20 kişilik bir grupla kullanıcı testi yapılacaktır. Altyapı (``Kendin oyna'' modu ve rapor aracı) hazırdır.
+
+\paragraph{Yöntem.}
+\begin{itemize}
+  \item Her katılımcı aynı seviye setini oynar: kolay, orta ve zor örnek seviyeler ile engelli bir seviye. Öğrenme etkisini dengelemek için seviyelerin sırası katılımcılar arasında değiştirilir.
+  \item Her katılımcı-seviye çifti ayrı bir oturum olarak kaydedilir.
+  \item Katılımcıların bilgilendirilmiş onamı alınır; kayıtlarda kişisel veri tutulmaz.
+\end{itemize}
+
+\paragraph{Karşılaştırılacak ölçütler.}
+İlk denemede geçme oranı, geçmek için gereken deneme sayısı, kayıplar içindeki yakın kayıp oranı, ek hamle teklifinin kabul oranı ve oyunu bırakma oranı.
+
+\paragraph{Kalibrasyon.}
+\begin{itemize}
+  \item İnsanların ilk denemede geçme oranlarına en yakın bot becerisi her seviye için hesaplanarak modelin beceri dağılımı (ortalama ve yayılım) gerçek oyunculara uydurulacaktır.
+  \item Yakın kayıp eşiği, hayal kırıklığı katsayıları ve satın alma olasılıkları, gözlenen bırakma ve satın alma davranışlarına göre güncellenecektir.
+  \item Ayarlamadan sonra model, test grubunun oynamadığı yeni bir seviye üzerinde tekrar karşılaştırılacaktır.
+\end{itemize}
+
+\paragraph{Dikkat edilecekler.}
+10--20 kişilik bir örneklemle oranlar geniş belirsizlik aralıklarına sahip olacaktır; sonuçlar güven aralıklarıyla (örneğin Wilson aralığı) raporlanacaktır. Satın alma ve bırakma kararları gerçek para içermediğinden beyan edilen tercihlerdir; bu, gerçek davranıştan farklı olabilir. Kesin doğrulama ancak yayınlanmış bir sürümden toplanan gerçek oyuncu verisiyle mümkündür.
+
+\subsection{Doğrudan engel yerleştiren öneri sistemi}
+
+Mevcut öneri sistemi sayısal ayarları (hamle, hedef, renk) değiştirir ve engel türlerini topluca ekler ya da kaldırır. Bir sonraki adımda sistem, tasarımcıya \textbf{belirli hücrelere belirli engeller yerleştirmeyi} önerecektir, örneğin ``(3,~2) ve (4,~2) hücrelerine taş blok ekle'' ya da ``alt sıraya buz ekle ve buz hedefi koy''.
+
+\paragraph{Planlanan yaklaşım.}
+\begin{itemize}
+  \item \textbf{Aday üretimi:} engel türü ve konumu birlikte değişen adaylar; kalıp tabanlı yerleşimler (sıra, sütun, köşe, merkez kümesi) ve tekil hücre yerleşimleri.
+  \item \textbf{Isı haritaları:} bot oyunlarından eşleşmelerin ve patlamaların en sık gerçekleştiği hücreler çıkarılarak engellerin seviye zorluğunu en çok etkileyeceği konumlar önceliklendirilecektir.
+  \item \textbf{Arama:} aday sayısı hızla büyüyeceği için tüm olasılıkları denemek yerine yerel arama (bir yerleşimi değiştirip iyileşiyorsa tutmak) kullanılacak ve her aday mevcut sistemdeki gibi aynı sanal oyuncu grubuyla değerlendirilecektir.
+  \item \textbf{Kısıtlar:} önerilen yerleşimin tahtayı kapatmaması (her hücreye bir yoldan taş ulaşabilmesi) ve hedeflerin karşılanabilir kalması kontrol edilecektir.
+  \item \textbf{Arayüz:} öneriler tasarım ekranındaki tahta üzerinde önizleme olarak gösterilecek, tasarımcı tek dokunuşla uygulayabilecektir.
+\end{itemize}
+
+\end{document}

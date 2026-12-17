@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 74 edit-mode tests that run whole games with no scene |
+| Tests | 80 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -48,7 +48,8 @@ Assets/
 │   │   ├── PlayerModelSettings.cs  ScriptableObject with every tunable number; PlayerProfile, SpenderType
 │   │   ├── LevelAnalyzer.cs      Runs a population through a level; LevelReport, PlayerPopulation
 │   │   ├── CohortSimulation.cs   A group of new players going through a whole game; CohortReport
-│   │   └── LevelVerdict.cs       One-line rating of a report
+│   │   ├── LevelVerdict.cs       One-line rating of a report
+│   │   └── LevelAdvisor.cs       Suggestions: variants of a level, AdvisorRun, scoring
 │   ├── Studio/                   The company layer
 │   │   ├── StudioSettings.cs     ScriptableObject with the studio's rules and prices
 │   │   ├── StudioState.cs        Money, month, published levels, last month's numbers (pure C#)
@@ -58,7 +59,8 @@ Assets/
 │   │   ├── HumanPlaytest.cs      MonoBehaviour: a person plays, is offered moves, can give up
 │   │   └── PlaytestAnalysis.cs   Turns the log into per-level HumanSummary
 │   ├── Designer/                 The in-game level editor (uGUI)
-│   │   ├── LevelDesigner.cs      The designer screen: edit, test, watch
+│   │   ├── LevelDesigner.cs      The designer screen: edit, test, suggest, watch
+│   │   ├── SuggestionPanel.cs    The suggestions overlay with Apply buttons
 │   │   └── Stepper.cs            A number with minus and plus buttons
 │   ├── View/                     Presentation
 │   │   ├── BoardView.cs          Grid of TileViews, camera fitting
@@ -403,6 +405,18 @@ A goal's stepper is locked at 0 when the level cannot supply it: a colour that i
 **Test level** runs the player model on the level: the population from `PlayerModelSettings`, a few players per frame in a coroutine so the screen stays responsive, with a progress percentage. It then shows first-try pass rate, attempts to pass, revenue per 100 players and players lost, under a one-line verdict. Any edit cancels a running test and clears the old numbers, since they describe a level that no longer exists.
 
 **Watch** hands the level to `GameController.StartLevel`, configures `BotPlayer` with the model's strategy and the chosen player — the **Player** button cycles Weak (skill 0.25), Average (0.5), Strong (0.8) — and hides the designer. **Edit** on the play screen brings it back. The bot is disabled whenever the designer is showing.
+
+### Suggestions
+**Suggest** (charged at `StudioSettings.suggestCost`, $6 by default) asks `LevelAdvisor` for nearby versions of the level, each one change away from it, and plays all of them with the same crowd of 150 simulated players and the same seeds (`AdvisorRun`), so differences come from the change rather than from luck. `SuggestionPanel` runs this a few players per frame with a progress line, then shows the level's own numbers and the best three variants that beat it, each with an **Apply** button. Applying copies the variant into the design and shows its measured numbers as the level's results straight away.
+
+| Variation | Values tried |
+|---|---|
+| Moves | ±1, ±2, ±3, and ×0.65, ×0.8, ×1.2 (big steps for a level that is far off, where a step of one changes nothing) |
+| Goals, all together | ×0.75, ×1.25, ×1.5; colour goals stay in fives, obstacle goals stay within what the level has |
+| Colours | one fewer, one more (goals on a colour that leaves play are dropped) |
+| Obstacles | remove all of one kind (each kind present); add two stones in the middle |
+
+Variants are ranked by `LevelAdvisor.Score` = revenue per 100 players − 0.3 × percent of players lost, so a change that earns a little more but drives players away does not win. A variant that turns out identical to another is skipped. The level copies made for a run are destroyed once it is closed or a suggestion is applied.
 
 ### `LevelVerdict`
 Turns a `LevelReport` into one of five ratings, checked in this order:
