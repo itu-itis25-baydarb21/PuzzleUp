@@ -37,6 +37,7 @@ namespace Match3Engine.EditorTools
             if (usingDefaults) settings = ScriptableObject.CreateInstance<PlayerModelSettings>();
 
             List<HumanSummary> summaries = PlaytestAnalysis.Summarize(records, settings.nearMissProgress);
+            List<SurveySummary> surveys = PlaytestAnalysis.SummarizeSurveys(PlaytestLog.ReadSurveys(PlaytestLog.SurveyPath));
 
             StringBuilder report = new StringBuilder();
             report.AppendLine("# Playtest report");
@@ -44,7 +45,7 @@ namespace Match3Engine.EditorTools
             report.AppendLine("Generated " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm", culture) + " from " + records.Count + " logged rows.");
             report.AppendLine("Each person-and-level session counts as one player. The model column is " + settings.populationSize + " simulated players on the same level.");
             report.AppendLine();
-            report.AppendLine("**Read with care:** with a handful of people, a difference of one player moves these percentages a lot. Buying and quitting were stated choices with no real money involved.");
+            report.AppendLine("**Read with care:** with a handful of people, a difference of one player moves these percentages a lot, which is why each real-player rate carries its 95% confidence interval (Wilson). Buying and quitting were stated choices with no real money involved.");
             report.AppendLine();
 
             try
@@ -71,15 +72,17 @@ namespace Match3Engine.EditorTools
                     report.AppendLine("| | Real players | Player model |");
                     report.AppendLine("|---|---|---|");
                     report.AppendLine("| Players | " + human.players + " | " + model.players + " |");
-                    report.AppendLine("| First-try pass | " + Percent(human.FirstAttemptPassRate) + " | " + Percent(model.FirstAttemptPassRate) + " |");
-                    report.AppendLine("| Eventually passed | " + Percent(human.PassRate) + " | " + Percent(model.PassRate) + " |");
+                    report.AppendLine("| First-try pass | " + WithInterval(human.passedOnFirstAttempt, human.players) + " | " + Percent(model.FirstAttemptPassRate) + " |");
+                    report.AppendLine("| Eventually passed | " + WithInterval(human.passed, human.players) + " | " + Percent(model.PassRate) + " |");
                     report.AppendLine("| Attempts to pass | " + Attempts(human.passed, human.AverageAttemptsToPass) + " | " + Attempts(model.passed, model.AverageAttemptsToPass) + " |");
                     report.AppendLine("| Near misses (of failed attempts) | " + Percent(human.NearMissShare) + " | " + Percent(model.NearMissShare) + " |");
-                    report.AppendLine("| Bought extra moves when offered | " + Percent(human.BuyRate) + " (" + human.purchases + " of " + human.offers + ") | " + Percent(model.BuyRate) + " |");
-                    report.AppendLine("| Gave up / quit | " + Percent(human.GiveUpRate) + " | " + Percent(model.QuitRate) + " |");
+                    report.AppendLine("| Bought extra moves when offered | " + WithInterval(human.purchases, human.offers) + " (" + human.purchases + " of " + human.offers + ") | " + Percent(model.BuyRate) + " |");
+                    report.AppendLine("| Gave up / quit | " + WithInterval(human.gaveUp, human.players) + " | " + Percent(model.QuitRate) + " |");
                     if (human.unfinished > 0)
                         report.AppendLine("| Left without finishing or giving up | " + human.unfinished + " | — |");
                     report.AppendLine();
+                    AppendSurvey(report, surveys, human.levelKey);
+
                     // With almost no players, or nobody passing, any matching skill would be noise
                     if (human.players >= minPlayersForSkill && human.passedOnFirstAttempt > 0 && human.passedOnFirstAttempt < human.players)
                     {
@@ -106,9 +109,174 @@ namespace Match3Engine.EditorTools
             string reportPath = Path.Combine(outputFolder, "PlaytestReport.md");
             File.WriteAllText(reportPath, report.ToString());
             File.Copy(PlaytestLog.AttemptsPath, Path.Combine(outputFolder, "attempts.csv"), true);
+            if (File.Exists(PlaytestLog.SurveyPath)) File.Copy(PlaytestLog.SurveyPath, Path.Combine(outputFolder, "survey.csv"), true);
 
             Debug.Log(report.ToString());
             Debug.Log("Playtest report written to " + Path.GetFullPath(reportPath));
+        }
+
+        private const string calibratedPath = "Assets/Settings/PlayerModel_Calibrated.asset";
+        private const int calibrationPlayers = 150;
+        private const int minPlayersToCalibrate = 3;
+
+        // Fits the player model to the playtest data and saves the result next to the original,
+        // which is left untouched. Writes what changed, and how well it fits, to Playtests/Calibration.md.
+        [MenuItem("Puzzle Up/Calibrate Player Model from Playtests")]
+        private static void Calibrate()
+        {
+            PlayerModelSettings settings = AssetDatabase.LoadAssetAtPath<PlayerModelSettings>(settingsPath);
+            if (settings == null)
+            {
+                Debug.LogWarning("Calibrate: no player model at " + settingsPath);
+                return;
+            }
+
+            List<CalibrationTarget> targets = new List<CalibrationTarget>();
+            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath), settings.nearMissProgress))
+            {
+                LevelData level = LoadLevel(human.levelKey);
+                if (level == null || human.players < minPlayersToCalibrate) continue;
+
+                targets.Add(new CalibrationTarget
+                {
+                    name = human.levelDescription,
+                    level = level,
+                    players = human.players,
+                    passedFirstTry = human.passedOnFirstAttempt,
+                    gaveUp = human.gaveUp,
+                    offers = human.offers,
+                    purchases = human.purchases
+                });
+            }
+
+            if (targets.Count == 0)
+            {
+                Debug.LogWarning("Calibrate: no level has been played by at least " + minPlayersToCalibrate + " people yet.");
+                return;
+            }
+
+            StringBuilder report = new StringBuilder();
+            report.AppendLine("# Player model calibration");
+            report.AppendLine();
+            report.AppendLine("Fitted on " + targets.Count + " level(s) played by real people, " + calibrationPlayers + " simulated players per check. "
+                + "The original model is unchanged; the fitted one is saved as `" + calibratedPath + "`.");
+            report.AppendLine();
+
+            PlayerModelSettings fitted;
+            try
+            {
+                EditorUtility.DisplayProgressBar("Calibrate Player Model", "Fitting skill, buying and patience...", 0.3f);
+
+                StringBuilder changes = new StringBuilder();
+                PlayerModelSettings start = Object.Instantiate(settings);
+                start.populationSize = calibrationPlayers;
+                fitted = ModelCalibrator.Calibrate(targets, start, calibrationPlayers, changes);
+
+                report.AppendLine("## What changed");
+                report.AppendLine();
+                foreach (string line in changes.ToString().Split('\n'))
+                    if (line.Trim().Length > 0) report.AppendLine("- " + line.Trim());
+                report.AppendLine();
+
+                EditorUtility.DisplayProgressBar("Calibrate Player Model", "Comparing before and after...", 0.8f);
+
+                report.AppendLine("## Fit, level by level");
+                report.AppendLine();
+                report.AppendLine("| Level | People | First-try pass: people | before | after | Gave up: people | before | after |");
+                report.AppendLine("|---|---|---|---|---|---|---|---|");
+                foreach (CalibrationTarget target in targets)
+                {
+                    LevelReport before = LevelAnalyzer.Run(target.level, start);
+                    LevelReport after = LevelAnalyzer.Run(target.level, fitted);
+                    report.AppendLine("| " + target.name + " | " + target.players
+                        + " | " + WithInterval(target.passedFirstTry, target.players) + " | " + Percent(before.FirstAttemptPassRate) + " | " + Percent(after.FirstAttemptPassRate)
+                        + " | " + WithInterval(target.gaveUp, target.players) + " | " + Percent(before.QuitRate) + " | " + Percent(after.QuitRate) + " |");
+                }
+                report.AppendLine();
+                report.AppendLine("A fit inside the people's confidence interval is as close as this many people allow. "
+                    + "To check the fit honestly, play a level the calibration did not use and compare again.");
+
+                Object.DestroyImmediate(start);
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                foreach (CalibrationTarget target in targets) Object.DestroyImmediate(target.level);
+            }
+
+            fitted.populationSize = settings.populationSize;
+            PlayerModelSettings existing = AssetDatabase.LoadAssetAtPath<PlayerModelSettings>(calibratedPath);
+            if (existing != null)
+            {
+                EditorUtility.CopySerialized(fitted, existing);
+                existing.name = "PlayerModel_Calibrated";
+                EditorUtility.SetDirty(existing);
+                Object.DestroyImmediate(fitted);
+            }
+            else
+            {
+                fitted.name = "PlayerModel_Calibrated";
+                AssetDatabase.CreateAsset(fitted, calibratedPath);
+            }
+            AssetDatabase.SaveAssets();
+
+            Directory.CreateDirectory(outputFolder);
+            string path = Path.Combine(outputFolder, "Calibration.md");
+            File.WriteAllText(path, report.ToString());
+            Debug.Log(report.ToString());
+            Debug.Log("Calibration written to " + Path.GetFullPath(path));
+        }
+
+        // Merges the files participants sent back (from a browser build's Save my answers) into this
+        // computer's playtest log, so the report and the calibration include them. Rows already in the
+        // log are skipped, so importing the same file twice does no harm.
+        [MenuItem("Puzzle Up/Import Participant Files...")]
+        private static void ImportParticipantFiles()
+        {
+            string folder = EditorUtility.OpenFolderPanel("Folder with the participants' puzzleup_playtest_*.txt files", "", "");
+            if (string.IsNullOrEmpty(folder)) return;
+
+            int files = 0, attempts = 0, answers = 0;
+            foreach (string path in Directory.GetFiles(folder, "puzzleup_playtest_*.txt"))
+            {
+                string unpacked = Path.Combine(Path.GetTempPath(), "PuzzleUpImport", Path.GetFileNameWithoutExtension(path));
+                PlaytestExport.Unbundle(File.ReadAllText(path), unpacked);
+
+                attempts += MergeLines(Path.Combine(unpacked, "attempts.csv"), PlaytestLog.AttemptsPath, PlaytestLog.Header);
+                answers += MergeLines(Path.Combine(unpacked, "survey.csv"), PlaytestLog.SurveyPath, PlaytestLog.SurveyHeader);
+
+                foreach (string level in Directory.GetFiles(unpacked, "level_*.json"))
+                {
+                    string target = Path.Combine(PlaytestLog.Folder, Path.GetFileName(level));
+                    if (!File.Exists(target)) File.Copy(level, target);
+                }
+
+                files++;
+            }
+
+            Debug.Log("Imported " + files + " participant file(s): " + attempts + " new attempts, " + answers + " new survey answers.");
+        }
+
+        // Appends the lines of one CSV to another, leaving out its header and any line already there
+        private static int MergeLines(string from, string to, string header)
+        {
+            if (!File.Exists(from)) return 0;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            HashSet<string> existing = new HashSet<string>(File.Exists(to) ? File.ReadAllLines(to) : new string[0]);
+            if (!File.Exists(to)) File.WriteAllText(to, header + "\n");
+
+            int added = 0;
+            foreach (string line in File.ReadAllLines(from))
+            {
+                if (line.Length == 0 || line.StartsWith("time,") || existing.Contains(line)) continue;
+
+                File.AppendAllText(to, line + "\n");
+                existing.Add(line);
+                added++;
+            }
+
+            return added;
         }
 
         [MenuItem("Puzzle Up/Open Playtest Data Folder")]
@@ -159,6 +327,28 @@ namespace Match3Engine.EditorTools
             report.AppendLine("| Bought extra moves when offered | " + Percent(human.BuyRate) + " |");
             report.AppendLine("| Gave up | " + Percent(human.GiveUpRate) + " |");
             report.AppendLine();
+        }
+
+        // A rate from a handful of people, with its 95% interval, e.g. "40% (19–64%)"
+        private static string WithInterval(int count, int total)
+        {
+            if (total <= 0) return "—";
+            Estimate rate = Stats.Proportion(count, total);
+            return Percent(rate.value) + " (" + Percent(rate.low) + "–" + Percent(rate.high) + ")";
+        }
+
+        private static void AppendSurvey(StringBuilder report, List<SurveySummary> surveys, string levelKey)
+        {
+            foreach (SurveySummary survey in surveys)
+            {
+                if (survey.levelKey != levelKey) continue;
+
+                Estimate difficulty = Stats.Mean(survey.difficulty);
+                Estimate fun = Stats.Mean(survey.fun);
+                report.AppendLine("Survey, " + survey.Answers + " answers (1 to 5): difficulty **" + difficulty.value.ToString("0.0", culture) + " ± " + difficulty.Margin.ToString("0.0", culture)
+                    + "**, fun **" + fun.value.ToString("0.0", culture) + " ± " + fun.Margin.ToString("0.0", culture) + "**.");
+                report.AppendLine();
+            }
         }
 
         private static string Percent(float fraction)
