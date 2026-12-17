@@ -196,7 +196,8 @@ namespace Match3Engine.Tests
             Assert.That(state.hasRun, Is.True);
             Assert.That(state.lastSales, Is.EqualTo(17f));
             Assert.That(state.lastAdIncome, Is.EqualTo(ads).Within(0.001f));
-            Assert.That(state.money, Is.EqualTo(before + 17f + ads).Within(0.001f));
+            Assert.That(state.lastRunningCost, Is.EqualTo(rules.runningCost));
+            Assert.That(state.money, Is.EqualTo(before + 17f + ads - rules.runningCost).Within(0.001f));
             Assert.That(state.lastStats, Has.Count.EqualTo(2));
             Assert.That(state.lastStats[1].players, Is.EqualTo(170));
             Assert.That(state.cohortSize, Is.EqualTo(rules.NextCohort(200, 0.75f)));
@@ -233,6 +234,104 @@ namespace Match3Engine.Tests
 
             Assert.That(level.moveLimit, Is.EqualTo(11));
             Assert.That(level.goals, Has.Length.EqualTo(2));
+        }
+
+        // ---------- Economy ----------
+
+        private static CohortReport Month(int started, int finished, float revenue)
+        {
+            CohortReport report = new CohortReport { started = started, finished = finished };
+            report.levels.Add(new LevelReport { players = started, passed = finished, quit = started - finished, revenue = revenue });
+            return report;
+        }
+
+        [Test]
+        public void RunningCosts_GoUpEveryMonth()
+        {
+            Assert.That(rules.RunningCostFor(1), Is.EqualTo(rules.runningCost));
+            Assert.That(rules.RunningCostFor(5), Is.EqualTo(rules.runningCost + 4f * rules.runningCostGrowth));
+
+            StudioState state = StudioState.CreateNew(rules);
+            state.levels.Add("{}");
+            state.ApplyMonth(Month(100, 50, 0f), rules);
+            float first = state.lastRunningCost;
+            state.ApplyMonth(Month(100, 50, 0f), rules);
+
+            Assert.That(state.lastRunningCost, Is.GreaterThan(first));
+        }
+
+        [Test]
+        public void Finishers_WaitForNewLevels_AndDriftAwayWhenNoneCome()
+        {
+            StudioState state = StudioState.CreateNew(rules);
+            state.levels.Add("{}");
+
+            state.ApplyMonth(Month(200, 80, 0f), rules);
+            Assert.That(state.waitingPlayers, Is.EqualTo(80));
+            Assert.That(state.HasNewLevelsForWaiting, Is.False, "Nothing new has been published, so nobody comes back.");
+
+            // A month with nothing new: half of the waiting players leave, this month's finishers join
+            state.ApplyMonth(Month(200, 60, 0f), rules);
+            Assert.That(state.lastStoppedWaiting, Is.EqualTo(Mathf.RoundToInt(80 * rules.waitingChurn)));
+            Assert.That(state.waitingPlayers, Is.EqualTo(80 - state.lastStoppedWaiting + 60));
+
+            // A new level: they come back for it alone
+            state.levels.Add("{}");
+            Assert.That(state.HasNewLevelsForWaiting, Is.True);
+            Assert.That(state.FirstNewLevelForWaiting, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ReturningPlayers_PayAndKeepWaiting_IfTheyGetThrough()
+        {
+            StudioState state = StudioState.CreateNew(rules);
+            state.levels.Add("{}");
+            state.ApplyMonth(Month(200, 100, 0f), rules);
+            state.levels.Add("{}");
+            float before = state.money;
+
+            CohortReport returning = Month(100, 70, 4f);
+            state.ApplyMonth(Month(150, 40, 6f), rules, returning);
+
+            Assert.That(state.lastReturned, Is.EqualTo(100));
+            Assert.That(state.lastReturnedFinished, Is.EqualTo(70));
+            Assert.That(state.lastSales, Is.EqualTo(10f));
+            Assert.That(state.waitingPlayers, Is.EqualTo(70 + 40), "Returning players who quit the new level are gone; the rest wait with this month's finishers.");
+            Assert.That(state.levelsPlayedByWaiting, Is.EqualTo(2));
+
+            float ads = (150 + 100) * rules.adIncomePerLevelPlayed;
+            Assert.That(state.money, Is.EqualTo(before + 10f + ads - rules.RunningCostFor(2)).Within(0.001f));
+        }
+
+        [Test]
+        public void TheStudio_GoesBankrupt_BelowZero()
+        {
+            StudioState state = StudioState.CreateNew(rules);
+            state.money = 1f;
+            state.levels.Add("{}");
+
+            state.ApplyMonth(Month(10, 0, 0f), rules);
+
+            Assert.That(state.money, Is.LessThan(0f));
+            Assert.That(state.bankrupt, Is.True);
+        }
+
+        [Test]
+        public void TheGoal_IsReachedOnlyInTime()
+        {
+            StudioState onTime = StudioState.CreateNew(rules);
+            onTime.levels.Add("{}");
+            onTime.money = rules.goalMoney;
+            onTime.ApplyMonth(Month(100, 50, rules.runningCost), rules);
+            Assert.That(onTime.goalReached, Is.True);
+
+            StudioState late = StudioState.CreateNew(rules);
+            late.levels.Add("{}");
+            late.month = rules.goalMonth + 1;
+            late.money = rules.goalMoney * 2f;
+            late.ApplyMonth(Month(100, 50, 0f), rules);
+            Assert.That(late.goalReached, Is.False);
+            Assert.That(late.GoalMissed(rules), Is.True);
         }
     }
 }
