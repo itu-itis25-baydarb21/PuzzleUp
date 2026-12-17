@@ -17,38 +17,60 @@ namespace Match3Engine.Systems
         // A press and release closer together than this, in tiles, is a tap
         private float tapThreshold = 0.25f;
 
-        private void Update()
-        {
-            // I'm checking for mouse clicks first for editor testing
-            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
-            {
-                startTouchPosition = Camera.main.ScreenToWorldPoint(Mouse.current.position.ReadValue());
-                isDragging = true;
-            }
-            // I'm also checking for touch screen presses for the mobile build
-            else if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.wasPressedThisFrame)
-            {
-                startTouchPosition = Camera.main.ScreenToWorldPoint(Touchscreen.current.primaryTouch.position.ReadValue());
-                isDragging = true;
-            }
+        // Callbacks run once per input event, not once per frame, so a quick flick whose press and
+        // release land in the same frame (a slow laptop, a busy browser tab) still has its own start
+        // and end point instead of turning into a tap. <Pointer> covers the mouse and the touchscreen
+        private InputAction pointAction;
+        private InputAction pressAction;
 
-            if (isDragging)
+        private void OnEnable()
+        {
+            pointAction = new InputAction("Point", InputActionType.PassThrough, "<Pointer>/position");
+            pressAction = new InputAction("Press", InputActionType.Button, "<Pointer>/press");
+            pressAction.started += OnPress;
+            pressAction.canceled += OnRelease;
+            pointAction.Enable();
+            pressAction.Enable();
+            isDragging = false;
+        }
+
+        private void OnDisable()
+        {
+            if (pressAction != null)
             {
-                // Detecting when I release the mouse button
-                if (Mouse.current != null && Mouse.current.leftButton.wasReleasedThisFrame)
-                {
-                    endTouchPosition = Camera.main.ScreenToWorldPoint(Mouse.current.position.ReadValue());
-                    isDragging = false;
-                    CalculateSwipe();
-                }
-                // Detecting when I lift my finger off the screen
-                else if (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.wasReleasedThisFrame)
-                {
-                    endTouchPosition = Camera.main.ScreenToWorldPoint(Touchscreen.current.primaryTouch.position.ReadValue());
-                    isDragging = false;
-                    CalculateSwipe();
-                }
+                pressAction.started -= OnPress;
+                pressAction.canceled -= OnRelease;
+                pressAction.Dispose();
+                pressAction = null;
             }
+            if (pointAction != null)
+            {
+                pointAction.Dispose();
+                pointAction = null;
+            }
+            isDragging = false;
+        }
+
+        private Vector2 PointerWorld(InputAction.CallbackContext context)
+        {
+            // The position of the device that pressed, as it was at this event
+            Vector2 screen = context.control.device is Pointer pointer ? pointer.position.ReadValue() : pointAction.ReadValue<Vector2>();
+            return Camera.main.ScreenToWorldPoint(screen);
+        }
+
+        private void OnPress(InputAction.CallbackContext context)
+        {
+            if (Camera.main == null) return;
+            startTouchPosition = PointerWorld(context);
+            isDragging = true;
+        }
+
+        private void OnRelease(InputAction.CallbackContext context)
+        {
+            if (!isDragging || Camera.main == null) return;
+            endTouchPosition = PointerWorld(context);
+            isDragging = false;
+            CalculateSwipe();
         }
 
         private void CalculateSwipe()

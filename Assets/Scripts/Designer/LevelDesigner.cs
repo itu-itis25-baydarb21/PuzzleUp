@@ -67,6 +67,12 @@ namespace Match3Engine.Designer
         [SerializeField] private TMP_Text suggestButtonLabel;
         [SerializeField] private SuggestionPanel suggestions;
 
+        [Header("Test levels")]
+        [Tooltip("The fixed set used for user tests. The button loads them into the designer one after another.")]
+        [SerializeField] private LevelData[] presetLevels;
+        [SerializeField] private UnityEngine.UI.Button presetButton;
+        [SerializeField] private TMP_Text presetButtonLabel;
+
         // The colours a level can use, in the order they are switched on
         private static readonly TileType[] palette =
         {
@@ -77,6 +83,9 @@ namespace Match3Engine.Designer
         private static readonly string[] playerNames = { "Weak", "Average", "Strong" };
         private static readonly float[] playerSkills = { 0.25f, 0.5f, 0.8f };
         private int playerIndex = 1;
+
+        // The preset the button loads next
+        private int presetIndex;
 
         // Colour goals go up in fives, so the top of their range is a multiple of five
         private const int maxColourGoal = 95;
@@ -117,6 +126,8 @@ namespace Match3Engine.Designer
             publishButton.onClick.AddListener(PublishLevel);
             studioButton.onClick.AddListener(BackToStudio);
             playButton.onClick.AddListener(PlayLevel);
+            if (presetButton != null) presetButton.onClick.AddListener(LoadNextPreset);
+            ShowPresetChoice();
 
             testButtonLabel.text = "Test level\n" + Dollars(studio.Rules.testCost);
             publishButtonLabel.text = "Publish\n" + Dollars(studio.Rules.publishCost);
@@ -401,11 +412,16 @@ namespace Match3Engine.Designer
         {
             CultureInfo culture = CultureInfo.InvariantCulture;
 
+            // Each figure comes from a few hundred simulated players, so it carries its 95% margin
+            Estimate firstTry = report.FirstAttemptPassEstimate;
+            Estimate revenue = report.RevenuePer100Estimate;
+            Estimate lost = report.QuitEstimate;
+
             resultsText.text =
-                "First-try pass: " + (report.FirstAttemptPassRate * 100f).ToString("0", culture) + "%\n" +
+                "First-try pass: " + (firstTry.value * 100f).ToString("0", culture) + "% ± " + (firstTry.Margin * 100f).ToString("0", culture) + "\n" +
                 "Attempts to pass: " + report.AverageAttemptsToPass.ToString("0.0", culture) + "\n" +
-                "Revenue per 100 players: " + report.RevenuePer100Players.ToString("0.0", culture) + "\n" +
-                "Players lost: " + (report.QuitRate * 100f).ToString("0", culture) + "%";
+                "Revenue per 100 players: " + revenue.value.ToString("0.0", culture) + " ± " + revenue.Margin.ToString("0.0", culture) + "\n" +
+                "Players lost: " + (lost.value * 100f).ToString("0", culture) + "% ± " + (lost.Margin * 100f).ToString("0", culture);
 
             verdictText.text = LevelVerdict.Describe(LevelVerdict.Rate(report));
         }
@@ -460,6 +476,32 @@ namespace Match3Engine.Designer
 
             ShowReport(report);
             verdictText.text = "Applied: " + description + ". " + verdictText.text;
+        }
+
+        // Replaces the design with the next of the fixed test levels; free, since it is only loading
+        private void LoadNextPreset()
+        {
+            if (presetLevels == null || presetLevels.Length == 0) return;
+
+            StopTest();
+            suggestions.Close();
+
+            LevelData preset = presetLevels[presetIndex];
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(preset), level);
+            ReadObstacles();
+            ShowLevel();
+            SaveLevel();
+
+            ShowMessage("Loaded test level " + (presetIndex + 1) + " of " + presetLevels.Length + ": " + preset.name + ".");
+
+            presetIndex = (presetIndex + 1) % presetLevels.Length;
+            ShowPresetChoice();
+        }
+
+        private void ShowPresetChoice()
+        {
+            if (presetButtonLabel == null || presetLevels == null || presetLevels.Length == 0) return;
+            presetButtonLabel.text = "Test level\n" + (presetIndex + 1) + " / " + presetLevels.Length;
         }
 
         private void WatchLevel()

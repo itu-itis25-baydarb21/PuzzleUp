@@ -31,6 +31,16 @@ namespace Match3Engine.Playtest
 
         public bool IsActive { get; private set; }
 
+        // Raised in a playtest session when the person is done with the level:
+        // "won", "gave_up", or "max_attempts". Outside a session, giving up returns to the designer.
+        public event System.Action<string> Finished;
+
+        // True when this level was started by a playtest session rather than the designer
+        private bool inSession;
+
+        // In a playtest session, the number of lost attempts after which the level ends anyway
+        private int maxAttempts;
+
         private LevelData level;
         private string session;
         private string levelKey;
@@ -54,9 +64,12 @@ namespace Match3Engine.Playtest
             swipeInput.enabled = false;
         }
 
-        // Puts the level on screen for a person to play, as a new session
-        public void Begin(LevelData levelToPlay)
+        // Puts the level on screen for a person to play, as a new session. A session name groups the
+        // attempts of one person on one level; without one, the time is used. maxAttemptsAllowed 0 means no limit.
+        public void Begin(LevelData levelToPlay, string sessionName = null, int maxAttemptsAllowed = 0)
         {
+            maxAttempts = maxAttemptsAllowed;
+            inSession = sessionName != null;
             level = levelToPlay;
 
             string json = JsonUtility.ToJson(level);
@@ -64,7 +77,7 @@ namespace Match3Engine.Playtest
             levelDescription = PlaytestLog.Describe(level);
             PlaytestLog.SaveLevel(levelKey, json);
 
-            session = System.DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            session = sessionName ?? System.DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             attempt = 0;
 
             gameController.StartLevel(level);
@@ -166,6 +179,10 @@ namespace Match3Engine.Playtest
 
             // After a loss the person chooses: try again, or say they would stop playing here
             if (outcome == "lost") giveUpButton.gameObject.SetActive(true);
+
+            if (!inSession || Finished == null) return;
+            if (outcome == "won") Finished("won");
+            else if (maxAttempts > 0 && attempt >= maxAttempts) Finished("max_attempts");
         }
 
         private void GiveUp()
@@ -182,7 +199,8 @@ namespace Match3Engine.Playtest
                 movesLeft = gameController.Progress.MovesLeft
             });
 
-            designer.Show();
+            if (inSession && Finished != null) Finished("gave_up");
+            else designer.Show();
         }
     }
 }
