@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en-us">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#1c2340">
+    <title>Puzzle Up!</title>
+    <style>
+      /* No scrolling, no pull-to-refresh, no double-tap zoom and no text selection: on a phone a swipe
+         on the board must only ever reach the game, and a reload in the middle of a test is lost time */
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1c2340;
+                   overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none;
+                   -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+      #game { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+      #unity-canvas { display: block; width: 100%; height: 100%; background: #232a48; outline: none; touch-action: none; }
+      #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                 color: #f5d04a; font: 600 20px/1.4 system-ui, sans-serif; }
+      #bar { width: 60%; height: 10px; margin-top: 14px; background: #3a4266; border-radius: 5px; overflow: hidden; }
+      #fill { width: 0; height: 100%; background: #f5d04a; }
+      #error { display: none; position: absolute; left: 10px; right: 10px; top: 10px; padding: 10px; background: #c0392b; color: white;
+               font: 14px system-ui, sans-serif; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="game">
+      <canvas id="unity-canvas" tabindex="-1"></canvas>
+      <div id="loading">Loading Puzzle Up!...<div id="bar"><div id="fill"></div></div></div>
+      <div id="error"></div>
+    </div>
+    <script>
+      // The game is laid out for a 9:16 portrait screen, so the canvas is the largest 9:16 box that fits the window
+      var game = document.getElementById("game");
+      function fit() {
+        var w = window.innerWidth, h = window.innerHeight;
+        var width = Math.min(w, h * 9 / 16);
+        game.style.width = Math.floor(width) + "px";
+        game.style.height = Math.floor(width * 16 / 9) + "px";
+      }
+      window.addEventListener("resize", fit);
+      window.addEventListener("orientationchange", function () { setTimeout(fit, 200); });
+      fit();
+
+      // iOS Safari ignores touch-action for some gestures (rubber-band scrolling, pinch), so stop them here
+      document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+      document.addEventListener("dblclick", function (e) { e.preventDefault(); });
+
+      function showBanner(message, type) {
+        if (type !== "error") { console.warn(message); return; }
+        var box = document.getElementById("error");
+        box.textContent = message;
+        box.style.display = "block";
+      }
+
+      var buildUrl = "Build";
+      var config = {
+        dataUrl: buildUrl + "/WebGL.data.unityweb",
+        frameworkUrl: buildUrl + "/WebGL.framework.js.unityweb",
+        codeUrl: buildUrl + "/WebGL.wasm.unityweb",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "DefaultCompany",
+        productName: "Puzzle Up!",
+        productVersion: "1.0",
+        showBanner: showBanner,
+        // Phones report a pixel ratio of 3 or more; drawing at 2 looks the same on a board this size and
+        // keeps the frame rate up on older phones
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+        // The playtest log is written to persistentDataPath; keep it in the browser's storage so a
+        // reload in the middle of a test does not lose what was already played
+        autoSyncPersistentDataPath: true
+      };
+
+      var script = document.createElement("script");
+      script.src = buildUrl + "/WebGL.loader.js";
+      script.onload = function () {
+        createUnityInstance(document.getElementById("unity-canvas"), config, function (progress) {
+          document.getElementById("fill").style.width = (100 * progress) + "%";
+        }).then(function () {
+          document.getElementById("loading").style.display = "none";
+        }).catch(function (message) {
+          showBanner(message, "error");
+        });
+      };
+      document.body.appendChild(script);
+    </script>
+  </body>
+</html>
