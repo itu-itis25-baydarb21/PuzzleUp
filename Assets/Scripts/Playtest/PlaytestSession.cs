@@ -66,6 +66,11 @@ namespace Match3Engine.Playtest
             nextButton.onClick.AddListener(SubmitSurvey);
             finishButton.onClick.AddListener(Close);
             saveButton.onClick.AddListener(() => PlaytestExport.Save(participantTag));
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // In a browser the file leaves the device, so the button says so
+            TMP_Text saveLabel = saveButton.GetComponentInChildren<TMP_Text>();
+            if (saveLabel != null) saveLabel.text = "Send my answers";
+#endif
 
             for (int i = 0; i < difficultyButtons.Length; i++)
             {
@@ -125,7 +130,13 @@ namespace Match3Engine.Playtest
                 playtest.End();
                 editButton.SetActive(true);
 #if UNITY_WEBGL && !UNITY_EDITOR
-                thanksText.text = "That was the last level.\n\nPlease press Save my answers and send the downloaded file back.";
+                thanksText.text = PlaytestExport.SendsAutomatically
+                    ? "That was the last level.\n\nYour answers have been sent. You can close this page."
+                    : PlaytestExport.OnTouchDevice
+                        ? "That was the last level.\n\nPlease press Send my answers and send the file with WhatsApp or Mail."
+                        : "That was the last level.\n\nPlease press Send my answers and send the downloaded file back.";
+                // With automatic sending the file is only a spare copy
+                saveButton.gameObject.SetActive(!PlaytestExport.SendsAutomatically);
 #else
                 thanksText.text = "That was the last level.\n\nYour answers are saved on this computer.";
 #endif
@@ -186,6 +197,7 @@ namespace Match3Engine.Playtest
                 difficulty = difficulty,
                 fun = fun
             });
+            PlaytestExport.Submit();
 
             current++;
             PlayNext();
