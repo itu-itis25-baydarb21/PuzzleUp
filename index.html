@@ -56,24 +56,21 @@
 
       var buildUrl = "Build";
       var config = {
-        dataUrl: buildUrl + "/WebGL.data.unityweb",
-        frameworkUrl: buildUrl + "/WebGL.framework.js.unityweb",
-        codeUrl: buildUrl + "/WebGL.wasm.unityweb",
+        dataUrl: buildUrl + "/e03f19d26a33901369a9875cb8060fc1.data.unityweb",
+        frameworkUrl: buildUrl + "/b2fb7724c33557f8d2b3c2eca7bf34c4.framework.js.unityweb",
+        codeUrl: buildUrl + "/30d8a9307dfa8d0e3462dc78b35e8b33.wasm.unityweb",
         streamingAssetsUrl: "StreamingAssets",
         companyName: "DefaultCompany",
         productName: "Puzzle Up!",
         productVersion: "1.0",
         showBanner: showBanner,
-        // Phones report a pixel ratio of 3 or more; drawing at 2 looks the same on a board this size and
-        // keeps the frame rate up on older phones
-        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         // The playtest log is written to persistentDataPath; keep it in the browser's storage so a
         // reload in the middle of a test does not lose what was already played
         autoSyncPersistentDataPath: true
       };
 
       var script = document.createElement("script");
-      script.src = buildUrl + "/WebGL.loader.js";
+      script.src = buildUrl + "/f8ea343b33c8a87d60219d68661b7b3f.loader.js";
       script.onload = function () {
         createUnityInstance(document.getElementById("unity-canvas"), config, function (progress) {
           document.getElementById("fill").style.width = (100 * progress) + "%";
