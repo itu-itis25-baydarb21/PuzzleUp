@@ -33,6 +33,24 @@ mergeInto(LibraryManager.library, {
         download();
     },
 
+    // Posts the answers to a Google Form, as its own page would. The form's reply cannot be read from
+    // another site (no-cors), so only a network failure is noticed; that is tried again a few times.
+    PlaytestSubmit: function (urlPtr, fieldPtr, textPtr) {
+        var url = UTF8ToString(urlPtr);
+        var field = UTF8ToString(fieldPtr);
+        var text = UTF8ToString(textPtr);
+
+        function send(triesLeft) {
+            var body = new URLSearchParams();
+            body.append(field, text);
+            fetch(url, { method: "POST", mode: "no-cors", body: body, keepalive: text.length < 60000 })
+                .catch(function () {
+                    if (triesLeft > 0) setTimeout(function () { send(triesLeft - 1); }, 4000);
+                });
+        }
+        send(3);
+    },
+
     PlaytestIsTouchDevice: function () {
         return (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ? 1 : 0;
     }

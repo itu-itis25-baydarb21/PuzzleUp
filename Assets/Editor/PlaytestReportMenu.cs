@@ -239,22 +239,47 @@ namespace Match3Engine.EditorTools
             int files = 0, attempts = 0, answers = 0;
             foreach (string path in Directory.GetFiles(folder, "puzzleup_playtest_*.txt"))
             {
-                string unpacked = Path.Combine(Path.GetTempPath(), "PuzzleUpImport", Path.GetFileNameWithoutExtension(path));
-                PlaytestExport.Unbundle(File.ReadAllText(path), unpacked);
-
-                attempts += MergeLines(Path.Combine(unpacked, "attempts.csv"), PlaytestLog.AttemptsPath, PlaytestLog.Header);
-                answers += MergeLines(Path.Combine(unpacked, "survey.csv"), PlaytestLog.SurveyPath, PlaytestLog.SurveyHeader);
-
-                foreach (string level in Directory.GetFiles(unpacked, "level_*.json"))
-                {
-                    string target = Path.Combine(PlaytestLog.Folder, Path.GetFileName(level));
-                    if (!File.Exists(target)) File.Copy(level, target);
-                }
-
+                ImportBundle(File.ReadAllText(path), Path.GetFileNameWithoutExtension(path), ref attempts, ref answers);
                 files++;
             }
 
             Debug.Log("Imported " + files + " participant file(s): " + attempts + " new attempts, " + answers + " new survey answers.");
+        }
+
+        // The browser build sends its answers to a Google Form. In the form's responses sheet use
+        // File > Download > Comma-separated values, and pick that file here. Each participant sends after
+        // every level, so the sheet repeats rows; only new rows are added.
+        [MenuItem("Puzzle Up/Import Responses from Google Sheet (CSV)...")]
+        private static void ImportSheet()
+        {
+            string path = EditorUtility.OpenFilePanel("Responses sheet downloaded as CSV", "", "csv");
+            if (string.IsNullOrEmpty(path)) return;
+
+            int responses = 0, attempts = 0, answers = 0;
+            foreach (string cell in PlaytestExport.BundlesInCsv(File.ReadAllText(path)))
+            {
+                ImportBundle(cell, "sheet_" + responses, ref attempts, ref answers);
+                responses++;
+            }
+
+            Debug.Log("Imported " + responses + " response(s) from the sheet: " + attempts + " new attempts, " + answers + " new survey answers.");
+        }
+
+        // Adds one participant's bundle to this computer's playtest log, skipping rows already there
+        private static void ImportBundle(string bundle, string name, ref int attempts, ref int answers)
+        {
+            string unpacked = Path.Combine(Path.GetTempPath(), "PuzzleUpImport", name);
+            if (Directory.Exists(unpacked)) Directory.Delete(unpacked, true);
+            PlaytestExport.Unbundle(bundle, unpacked);
+
+            attempts += MergeLines(Path.Combine(unpacked, "attempts.csv"), PlaytestLog.AttemptsPath, PlaytestLog.Header);
+            answers += MergeLines(Path.Combine(unpacked, "survey.csv"), PlaytestLog.SurveyPath, PlaytestLog.SurveyHeader);
+
+            foreach (string level in Directory.GetFiles(unpacked, "level_*.json"))
+            {
+                string target = Path.Combine(PlaytestLog.Folder, Path.GetFileName(level));
+                if (!File.Exists(target)) File.Copy(level, target);
+            }
         }
 
         // Appends the lines of one CSV to another, leaving out its header and any line already there

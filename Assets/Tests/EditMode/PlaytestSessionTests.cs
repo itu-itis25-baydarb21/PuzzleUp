@@ -96,6 +96,27 @@ namespace Match3Engine.Tests
         }
 
         [Test]
+        public void SheetCsv_GivesBackEachBundle_EvenWithQuotesCommasAndLineBreaks()
+        {
+            string bundleA = "# attempts\nrow-a1\n# survey\nrow-s1\n# levels\nabc123 {\"width\":8,\"height\":8}";
+            string bundleB = "# attempts\nrow-b1\n# survey\n# levels";
+            string Quote(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            string csv = "Timestamp,data\r\n"
+                + "21/12/2026 20:00:00," + Quote(bundleA) + "\r\n"
+                + "21/12/2026 20:05:00," + Quote(bundleB) + "\r\n";
+
+            var bundles = PlaytestExport.BundlesInCsv(csv);
+
+            Assert.That(bundles, Is.EqualTo(new[] { bundleA, bundleB }));
+
+            string folder = Path.Combine(Path.GetTempPath(), "PuzzleUpSheetTest");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            Assert.That(PlaytestExport.Unbundle(bundles[0], folder), Is.EqualTo(1), "a level whose tab became a space is still read");
+            Assert.That(File.ReadAllText(Path.Combine(folder, "level_abc123.json")), Is.EqualTo("{\"width\":8,\"height\":8}"));
+            Directory.Delete(folder, true);
+        }
+
+        [Test]
         public void Bundle_SplitsBackIntoItsFiles()
         {
             string bundle =
