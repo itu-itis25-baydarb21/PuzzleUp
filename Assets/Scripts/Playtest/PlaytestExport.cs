@@ -6,14 +6,31 @@ using UnityEngine;
 namespace Match3Engine.Playtest
 {
     // Gets the playtest log out of the game. In a browser build the data lives in the browser's own
-    // storage, out of reach, so it is offered to the participant as a download they send back.
+    // storage, out of reach, so it is offered to the participant as a file they send back: through the
+    // share sheet on a phone, as a download on a computer.
     // Elsewhere the files are already on disk, and the folder is opened instead.
     public static class PlaytestExport
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
         [DllImport("__Internal")]
         private static extern void PlaytestDownload(string fileName, string text);
+
+        [DllImport("__Internal")]
+        private static extern int PlaytestIsTouchDevice();
 #endif
+
+        // True in a browser on a phone or tablet, where Save opens the share sheet instead of downloading
+        public static bool OnTouchDevice
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                return PlaytestIsTouchDevice() == 1;
+#else
+                return false;
+#endif
+            }
+        }
 
         // One file with both logs, each under its own heading line, so a single attachment is enough
         public static string Bundle()
