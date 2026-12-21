@@ -105,8 +105,12 @@ namespace Match3Engine.Playtest
         {
             if (testLevels == null || testLevels.Length == 0) return;
 
-            participant = ParticipantFromAddress(Application.absoluteURL);
-            if (participant <= 0) participant = PlaytestLog.NextParticipant();
+#if UNITY_WEBGL && !UNITY_EDITOR
+            bool ownDevice = true;
+#else
+            bool ownDevice = false;
+#endif
+            participant = ChooseParticipant(ParticipantFromAddress(Application.absoluteURL), ownDevice, new System.Random());
             participantTag = "P" + participant.ToString("00", CultureInfo.InvariantCulture) + "-" + System.Guid.NewGuid().ToString("N").Substring(0, 4);
             order = OrderFor(testLevels, participant);
             current = 0;
@@ -206,6 +210,16 @@ namespace Match3Engine.Playtest
         private string SessionName()
         {
             return participantTag + "-" + (current + 1);
+        }
+
+        // Which participant number to use. A number in the link wins. In a browser everyone plays on their
+        // own device from the same link, so a device-local counter would make every one of them
+        // participant 1; a random number instead spreads people evenly over the level orders. On a
+        // shared computer, where people take turns, the counter keeps the orders in strict rotation.
+        public static int ChooseParticipant(int fromLink, bool ownDevice, System.Random random)
+        {
+            if (fromLink > 0) return fromLink;
+            return ownDevice ? random.Next(1, 10000) : PlaytestLog.NextParticipant();
         }
 
         // A browser build can be given its participant number in the link, e.g. ...index.html?p=7,
