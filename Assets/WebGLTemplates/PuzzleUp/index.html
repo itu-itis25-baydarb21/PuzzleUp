@@ -64,9 +64,6 @@
         productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
         productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
         showBanner: showBanner,
-        // Phones report a pixel ratio of 3 or more; drawing at 2 looks the same on a board this size and
-        // keeps the frame rate up on older phones
-        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         // The playtest log is written to persistentDataPath; keep it in the browser's storage so a
         // reload in the middle of a test does not lose what was already played
         autoSyncPersistentDataPath: true
