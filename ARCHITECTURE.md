@@ -604,7 +604,13 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 `tileSprites` on `GameController` has ten mappings — the five colours, the four power-ups and the crate. A hole has no sprite; it shows as a gap.
 
 ### The browser build
-**Build Profiles → Web**, or `unity command build run --target WebGL --output-path Builds/WebGL --confirm true` after switching the platform. The player settings are set for the user test: a portrait 540 × 960 canvas, and gzip compression with the decompression fallback on, so the build runs from any static web host (itch.io, GitHub Pages, a university server) without special server headers. `Builds/` is ignored by git. Give each participant the link with their number, `.../index.html?p=7`, and ask for the file **Save my answers** downloads.
+**Build Profiles → Web**, or `unity command build run --target WebGL --output-path Builds/WebGL --confirm true` after switching the platform. The player settings are set for the user test: gzip compression with the decompression fallback on, so the build runs from any static web host without special server headers, and file names made from a hash of their contents, so a browser never mixes files of an old and a new build after an update. `Builds/` is ignored by git.
+
+The page comes from the project's own template, `Assets/WebGLTemplates/PuzzleUp`. It keeps the game a 9:16 box, the largest that fits the window, and is made for phones as well: scrolling, pull-to-refresh, pinch and double-tap zoom are blocked so a swipe only reaches the game, and the playtest log is kept in the browser's storage so a reload does not lose it.
+
+**Where it is published.** The build is copied to the `gh-pages` branch, alone, and GitHub Pages serves it at `https://itu-itis25-baydarb21.github.io/PuzzleUp/`. Give each participant the link with their own number, `.../PuzzleUp/?p=7`.
+
+**How the answers come back.** After every survey answer the game posts everything played so far to a Google Form (`PlaytestExport.FormAction` and `FormField`, the form's one paragraph question). The form has to accept answers without signing in. Its responses sheet, downloaded with *File → Download → Comma-separated values*, goes in through **Puzzle Up → Import Responses from Google Sheet (CSV)...**; each participant sends after every level, so rows repeat, and the import adds only new ones. **Send my answers** stays as a spare way when sending is off (`FormField` empty): on a phone it opens the share sheet (WhatsApp, Mail), on a computer it downloads the file, and those files go in through **Import Participant Files...**.
 
 ## 12. Known limitations
 
