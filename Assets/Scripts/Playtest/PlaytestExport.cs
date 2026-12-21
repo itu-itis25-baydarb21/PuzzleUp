@@ -27,7 +27,7 @@ namespace Match3Engine.Playtest
         // with the whole bundle. Its responses sheet is downloaded as CSV and imported in the editor
         // (Puzzle Up > Import Responses from Google Sheet). An empty field turns sending off.
         public const string FormAction = "https://docs.google.com/forms/d/e/1FAIpQLSfrqmprIhJqtwrbfz6C4usoLGgbaDjYXmr-GPujTuueClHRUg/formResponse";
-        public const string FormField = "";
+        public const string FormField = "entry.826696248";
 
         public static bool SendsAutomatically
         {
