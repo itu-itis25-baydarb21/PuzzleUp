@@ -56,9 +56,9 @@
 
       var buildUrl = "Build";
       var config = {
-        dataUrl: buildUrl + "/752d2add0f6d1a3098611716cd5f013c.data.unityweb",
+        dataUrl: buildUrl + "/0a60e8632dd5c50260a5b04020dcaae9.data.unityweb",
         frameworkUrl: buildUrl + "/e5b9d9456198b89c9e8666ec9fc8f56c.framework.js.unityweb",
-        codeUrl: buildUrl + "/9539c067d405f0c1e49356a1145170d8.wasm.unityweb",
+        codeUrl: buildUrl + "/c3afc5c954138f82d8f6caa20a80d4d9.wasm.unityweb",
         streamingAssetsUrl: "StreamingAssets",
         companyName: "DefaultCompany",
         productName: "Puzzle Up!",
@@ -70,7 +70,7 @@
       };
 
       var script = document.createElement("script");
-      script.src = buildUrl + "/cb8d66dded1cdacae5a24eafe1d904cb.loader.js";
+      script.src = buildUrl + "/c3eccb03925bc9dabff15f9192cf07d0.loader.js";
       script.onload = function () {
         createUnityInstance(document.getElementById("unity-canvas"), config, function (progress) {
           document.getElementById("fill").style.width = (100 * progress) + "%";
