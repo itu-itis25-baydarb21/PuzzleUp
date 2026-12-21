@@ -96,6 +96,24 @@ namespace Match3Engine.Tests
         }
 
         [Test]
+        public void OneSharedLink_SpreadsPeopleOverAllLevelOrders()
+        {
+            // A number in the link still wins
+            Assert.That(PlaytestSession.ChooseParticipant(7, true, new System.Random(1)), Is.EqualTo(7));
+
+            // Without one, people on their own devices get random numbers, and with them every order
+            var random = new System.Random(42);
+            var firstLevels = new int[4];
+            for (int person = 0; person < 400; person++)
+            {
+                int number = PlaytestSession.ChooseParticipant(0, true, random);
+                Assert.That(number, Is.InRange(1, 9999));
+                firstLevels[PlaytestSession.OrderFor(new[] { 0, 1, 2, 3 }, number)[0]]++;
+            }
+            foreach (int count in firstLevels) Assert.That(count, Is.InRange(70, 130), "each of the 4 orders gets about a quarter");
+        }
+
+        [Test]
         public void SheetCsv_GivesBackEachBundle_EvenWithQuotesCommasAndLineBreaks()
         {
             string bundleA = "# attempts\nrow-a1\n# survey\nrow-s1\n# levels\nabc123 {\"width\":8,\"height\":8}";
