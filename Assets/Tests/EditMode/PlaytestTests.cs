@@ -89,6 +89,23 @@ namespace Match3Engine.Tests
         }
 
         [Test]
+        public void UserTestOnly_LeavesOutLevelsPlayedFromTheDesigner()
+        {
+            List<PlaytestRecord> log = new List<PlaytestRecord>
+            {
+                // The same person tries the level in the designer first, then in the test
+                Row("20261221-232646", 1, "won", 1f),
+                Row("P2545-b1a7-1", 1, "won", 1f),
+                Row("P01-1", 1, "won", 1f),
+            };
+
+            List<PlaytestRecord> test = PlaytestAnalysis.UserTestOnly(log);
+
+            Assert.That(test.ConvertAll(record => record.session), Is.EqualTo(new[] { "P2545-b1a7-1", "P01-1" }));
+            Assert.That(PlaytestAnalysis.Summarize(test, 0.85f)[0].players, Is.EqualTo(2));
+        }
+
+        [Test]
         public void Summary_KeepsLevelsApart()
         {
             List<PlaytestRecord> log = new List<PlaytestRecord>

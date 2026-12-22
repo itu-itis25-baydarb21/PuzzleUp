@@ -29,6 +29,16 @@ namespace Match3Engine.Playtest
         [Header("After losing")]
         [SerializeField] private UnityEngine.UI.Button giveUpButton;
 
+        [Header("Turkish in a user test")]
+        [SerializeField] private LevelHud hud;
+        [SerializeField] private TMP_Text movesLabel;
+        [SerializeField] private TMP_Text againLabel;
+        [SerializeField] private TMP_Text botLabel;
+
+        // The participants are Turkish, so during a user test the play screen is too.
+        // The rest of the game, and a designer's own playtest, stay in English.
+        private bool turkish;
+
         public bool IsActive { get; private set; }
 
         // Raised in a playtest session when the person is done with the level:
@@ -64,6 +74,25 @@ namespace Match3Engine.Playtest
             swipeInput.enabled = false;
         }
 
+        // Switches the play screen's fixed texts
+        public void SetTurkish(bool on)
+        {
+            turkish = on;
+
+            hud.WonText = on ? "Kazandın!" : "Level Complete!";
+            hud.LostText = on ? "Hamlen bitti" : "Out of Moves";
+            movesLabel.text = on ? "HAMLE" : "MOVES";
+            againLabel.text = on ? "Tekrar dene" : "Play Again";
+            LabelOf(giveUpButton).text = on ? "Burada bırakırdım" : "I'd stop playing here";
+            LabelOf(buyButton).text = on ? "Satın al" : "Buy";
+            LabelOf(declineButton).text = on ? "Hayır, istemem" : "No thanks";
+        }
+
+        private static TMP_Text LabelOf(UnityEngine.UI.Button button)
+        {
+            return button.GetComponentInChildren<TMP_Text>(true);
+        }
+
         // Puts the level on screen for a person to play, as a new session. A session name groups the
         // attempts of one person on one level; without one, the time is used. maxAttemptsAllowed 0 means no limit.
         public void Begin(LevelData levelToPlay, string sessionName = null, int maxAttemptsAllowed = 0)
@@ -86,6 +115,7 @@ namespace Match3Engine.Playtest
 
             swipeInput.enabled = true;
             watchControls.SetHumanMode(true);
+            if (turkish) botLabel.text = "Taşları değiştirmek için kaydır.";
             IsActive = true;
         }
 
@@ -131,9 +161,11 @@ namespace Match3Engine.Playtest
             if (progress.State == LevelState.Lost && !offered && progress.GoalProgress >= playerModel.nearMissProgress)
             {
                 offered = true;
-                offerText.text = "So close! You collected " + (progress.GoalProgress * 100f).ToString("0", CultureInfo.InvariantCulture)
-                    + "% of the goal.\nBuy " + playerModel.extraMoves + " more moves for $"
-                    + playerModel.extraMovesPrice.ToString("0.##", CultureInfo.InvariantCulture) + "?";
+                string percent = (progress.GoalProgress * 100f).ToString("0", CultureInfo.InvariantCulture);
+                string price = "$" + playerModel.extraMovesPrice.ToString("0.##", CultureInfo.InvariantCulture);
+                offerText.text = turkish
+                    ? "Çok yaklaştın! Hedefin %" + percent + " kadarını topladın.\n" + price + " karşılığında " + playerModel.extraMoves + " hamle daha alır mısın?"
+                    : "So close! You collected " + percent + "% of the goal.\nBuy " + playerModel.extraMoves + " more moves for " + price + "?";
                 offerPanel.SetActive(true);
                 return;
             }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 namespace Match3Engine.Playtest
 {
@@ -40,13 +41,25 @@ namespace Match3Engine.Playtest
         public string levelKey;
         public string levelDescription;
         public List<float> difficulty = new List<float>();
+
+        // Only the answers of people who were asked that question, so either can be empty
         public List<float> fun = new List<float>();
+        public List<float> playAgain = new List<float>();
 
         public int Answers => difficulty.Count;
     }
 
     public static class PlaytestAnalysis
     {
+        // Only the attempts made inside a user test. Its sessions are named after the participant
+        // ("P2545-b1a7-1"); a level played from the designer has the time instead ("20261221-232646").
+        // Someone who tries a level in the designer and then again in the test would otherwise be
+        // counted as two people, and their practice as a stranger's first try.
+        public static List<PlaytestRecord> UserTestOnly(List<PlaytestRecord> records)
+        {
+            return records.FindAll(record => Regex.IsMatch(record.session ?? "", @"^P\d+-"));
+        }
+
         // Groups survey answers by level
         public static List<SurveySummary> SummarizeSurveys(List<SurveyRecord> records)
         {
@@ -64,7 +77,8 @@ namespace Match3Engine.Playtest
                 }
 
                 summary.difficulty.Add(record.difficulty);
-                summary.fun.Add(record.fun);
+                if (record.fun > 0) summary.fun.Add(record.fun);
+                if (record.playAgain > 0) summary.playAgain.Add(record.playAgain);
             }
 
             return summaries;

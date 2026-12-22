@@ -49,7 +49,7 @@ namespace Match3Engine.Tests
                 position = 2,
                 outcome = "gave_up",
                 difficulty = 4,
-                fun = 2
+                playAgain = 2
             };
 
             SurveyRecord back = PlaytestLog.SurveyFromCsv(PlaytestLog.SurveyToCsv(original));
@@ -59,8 +59,25 @@ namespace Match3Engine.Tests
             Assert.That(back.position, Is.EqualTo(2));
             Assert.That(back.outcome, Is.EqualTo("gave_up"));
             Assert.That(back.difficulty, Is.EqualTo(4));
-            Assert.That(back.fun, Is.EqualTo(2));
+            Assert.That(back.playAgain, Is.EqualTo(2));
+            Assert.That(back.fun, Is.EqualTo(0), "not asked any more");
             Assert.That(back.levelDescription, Does.Not.Contain(","));
+        }
+
+        [Test]
+        public void OldFunAnswers_AreStillRead_AndKeptApartFromPlayAgain()
+        {
+            List<SurveyRecord> answers = new List<SurveyRecord>
+            {
+                PlaytestLog.SurveyFromCsv("2026-12-21T23:31:51,2545,P2545-b1a7-1,lvl,8x8,1,won,2,5"),
+                PlaytestLog.SurveyFromCsv("2026-12-22T12:00:00,17,P17-aaaa-1,lvl,8x8,1,won,4,0,3"),
+            };
+
+            SurveySummary summary = PlaytestAnalysis.SummarizeSurveys(answers)[0];
+
+            Assert.That(summary.difficulty, Is.EqualTo(new[] { 2f, 4f }));
+            Assert.That(summary.fun, Is.EqualTo(new[] { 5f }));
+            Assert.That(summary.playAgain, Is.EqualTo(new[] { 3f }));
         }
 
         [Test]
@@ -93,6 +110,16 @@ namespace Match3Engine.Tests
             Assert.That(PlaytestSession.ParticipantFromAddress("https://example.test/index.html"), Is.EqualTo(0));
             Assert.That(PlaytestSession.ParticipantFromAddress("https://example.test/index.html?p=abc"), Is.EqualTo(0));
             Assert.That(PlaytestSession.ParticipantFromAddress(""), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ThePublishedPage_OpensOnTheTest_UnlessTheLinkAsksForTheStudio()
+        {
+            Assert.That(PlaytestSession.OpensOnTheTest("https://example.test/PuzzleUp/"), Is.True);
+            Assert.That(PlaytestSession.OpensOnTheTest("https://example.test/PuzzleUp/?p=7"), Is.True);
+            Assert.That(PlaytestSession.OpensOnTheTest("https://example.test/studio/?p=7"), Is.True, "only the part after ? counts");
+            Assert.That(PlaytestSession.OpensOnTheTest("https://example.test/PuzzleUp/?studio"), Is.False);
+            Assert.That(PlaytestSession.OpensOnTheTest(null), Is.True);
         }
 
         [Test]

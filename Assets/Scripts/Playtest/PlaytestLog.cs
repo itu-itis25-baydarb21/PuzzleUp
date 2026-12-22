@@ -48,9 +48,14 @@ namespace Match3Engine.Playtest
         // How the level ended for them: "won", "gave_up" or "max_attempts"
         public string outcome;
 
-        // From 1 (very easy / no fun) to 5 (very hard / great fun)
+        // From 1 (very easy) to 5 (very hard)
         public int difficulty;
+
+        // From 1 to 5, or 0 when the question was not asked. The first participants were asked how much
+        // fun it was; everyone answered 5, so later ones are asked if they would play another like it.
+        // The two are kept apart because their answers cannot be compared.
         public int fun;
+        public int playAgain;
     }
 
     // Reads and writes the playtest log: a CSV of attempts, plus each tested level as JSON
@@ -67,7 +72,7 @@ namespace Match3Engine.Playtest
         public static string SurveyPath => Path.Combine(Folder, "survey.csv");
         private static string ParticipantsPath => Path.Combine(Folder, "participants.txt");
 
-        public const string SurveyHeader = "time,participant,session,level_key,level,position,outcome,difficulty,fun";
+        public const string SurveyHeader = "time,participant,session,level_key,level,position,outcome,difficulty,fun,play_again";
 
         // Hands out participant numbers 1, 2, 3... that survive between runs of the game
         public static int NextParticipant()
@@ -102,7 +107,8 @@ namespace Match3Engine.Playtest
                 record.position.ToString(culture),
                 record.outcome,
                 record.difficulty.ToString(culture),
-                record.fun.ToString(culture)
+                record.fun.ToString(culture),
+                record.playAgain.ToString(culture)
             });
         }
 
@@ -121,6 +127,8 @@ namespace Match3Engine.Playtest
             record.outcome = parts[6];
             int.TryParse(parts[7], NumberStyles.Integer, culture, out record.difficulty);
             int.TryParse(parts[8], NumberStyles.Integer, culture, out record.fun);
+            // Rows from before the play again question end here
+            if (parts.Length > 9) int.TryParse(parts[9], NumberStyles.Integer, culture, out record.playAgain);
             return record;
         }
 

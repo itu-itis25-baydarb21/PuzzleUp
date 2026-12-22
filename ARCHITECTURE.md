@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 106 edit-mode tests that run whole games with no scene |
+| Tests | 111 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -474,14 +474,16 @@ A reusable minus / value / plus control with `min`, `max` and `step`. `Changed` 
 
 1. An intro page with the participant number and how to play.
 2. The four levels in `Assets/Levels/Test/`, the same for everyone. The order is the list turned round by one place per participant (`OrderFor`), so across participants every level is played first, second, third and fourth equally often and learning does not favour any one of them.
-3. Each level ends on a win, on "I'd stop playing here", or after 5 lost attempts. Then two questions, both 1 to 5: how hard it was and how much fun it was. Both must be answered to go on.
+3. Each level ends on a win, on "I'd stop playing here", or after 5 lost attempts. Then two questions, both 1 to 5: how hard it was, and whether they would play another level like it. Both must be answered to go on. (The first participants were asked how much fun it was instead; all of them answered 5, which measured nothing. Those answers stay in their own `fun` column, apart from `play_again`.)
 4. A thank-you page.
+
+Everything a participant reads is in Turkish: the test's own pages in the scene, and the play screen through `HumanPlaytest.SetTurkish`, which is switched back when the test ends. The rest of the game is in English.
 
 The attempts go to the usual log, under a session named after the participant and the level's place in their order (`P07-3f9a-2`). The answers go to `Playtest/survey.csv`. Participant numbers count up on the device (`participants.txt`); a browser build can be given one in its link, `index.html?p=7`. Four random letters are added, so two people who are each "participant 1" in their own browsers stay apart. The designer's **Test level** button loads the same four levels one after another, for looking at them in the editor.
 
 **For people who play in a browser** (WebGL build), the log lives in the browser's own storage, out of reach. **Save my answers** on the thank-you page downloads all of it (attempts, survey and the levels) as one text file, through `Plugins/WebGL/PlaytestDownload.jslib`, for the participant to send back. On a desktop it writes the same file into the data folder. **Puzzle Up → Import Participant Files...** merges a folder of those files into this computer's log, skipping rows it already has, so the report and the calibration include everyone.
 
-**Puzzle Up → Playtest Report** (editor menu) groups the log by level and session (`PlaytestAnalysis`), runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's average difficulty and fun are given for each level. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
+**Puzzle Up → Playtest Report** (editor menu) takes the attempts made inside a user test (`PlaytestAnalysis.UserTestOnly`; levels played from the designer are left out, because someone who practised a level first would count as two people), groups them by level and session, runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's averages are given for each level. The calibration uses the same rows. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
 
 ## 9. Studio
 
@@ -591,7 +593,7 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 | `EventSystem` | EventSystem, `InputSystemUIInputModule` | Needed for the UI buttons |
 | `Board` | Transform only | Parent for instantiated tiles |
 | `HudCanvas` | Canvas, CanvasScaler, GraphicRaycaster, `LevelHud`, `WatchControls` | Screen Space Overlay, scales with screen size (1080×1920 reference). Children: `MovesText`, `GoalsText`, `WatchBar` (speed, skip and edit buttons), `BotLabel`, `ResultPanel` → `ResultText`, `AgainButton` |
-| `DesignerCanvas` | Canvas (sorting order 10), CanvasScaler, GraphicRaycaster, `LevelDesigner`, `StudioScreen`, `HumanPlaytest`, `SuggestionPanel`, `PlaytestSession` | Two opaque full-screen children, one shown at a time: `StudioScreen` (stats, level table, Design / Run a month, User test / reset) and `Screen`, the designer (board grid, steppers, Test / Suggest / Player / Watch, Back to studio / Play it yourself / Publish / Test level, results). Over them, hidden until needed: `SuggestionPanel`, and the user test's `PlaytestIntro`, `PlaytestSurvey` (two rows of five buttons, `Difficulty1`–`5` and `Fun1`–`5`) and `PlaytestThanks` |
+| `DesignerCanvas` | Canvas (sorting order 10), CanvasScaler, GraphicRaycaster, `LevelDesigner`, `StudioScreen`, `HumanPlaytest`, `SuggestionPanel`, `PlaytestSession` | Two opaque full-screen children, one shown at a time: `StudioScreen` (stats, level table, Design / Run a month, User test / reset) and `Screen`, the designer (board grid, steppers, Test / Suggest / Player / Watch, Back to studio / Play it yourself / Publish / Test level, results). Over them, hidden until needed: `SuggestionPanel`, and the user test's `PlaytestIntro`, `PlaytestSurvey` (two rows of five buttons, `Difficulty1`–`5` and `PlayAgain1`–`5`) and `PlaytestThanks` |
 
 `GameController` points at `Assets/Levels/Level_02.asset`. This is what the designer starts from the first time; after that it loads the saved design. Published levels live in the studio's save, not in assets.
 
@@ -608,7 +610,7 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 
 The page comes from the project's own template, `Assets/WebGLTemplates/PuzzleUp`. It keeps the game a 9:16 box, the largest that fits the window, and is made for phones as well: scrolling, pull-to-refresh, pinch and double-tap zoom are blocked so a swipe only reaches the game, and the playtest log is kept in the browser's storage so a reload does not lose it.
 
-**Where it is published.** The build is copied to the `gh-pages` branch, alone, and GitHub Pages serves it at `https://itu-itis25-baydarb21.github.io/PuzzleUp/`. Everyone gets the same link. With no number in it, each browser picks a random participant number, which also picks one of the four level orders, so the orders come out about even; `?p=7` still sets the number by hand. On a shared computer, where people take turns, the number comes from a counter instead, so the orders rotate strictly.
+**Where it is published.** The build is copied to the `gh-pages` branch, alone, and GitHub Pages serves it at `https://itu-itis25-baydarb21.github.io/PuzzleUp/`. Everyone gets the same link. It opens straight on the user test and ends on its thank-you page, because the first participants played other levels in the studio before starting; `?studio` at the end of the link opens the whole game. With no number in it, each browser picks a random participant number, which also picks one of the four level orders, so the orders come out about even; `?p=7` still sets the number by hand. On a shared computer, where people take turns, the number comes from a counter instead, so the orders rotate strictly.
 
 **How the answers come back.** After every survey answer the game posts everything played so far to a Google Form (`PlaytestExport.FormAction` and `FormField`, the form's one paragraph question). The form has to accept answers without signing in. Its responses sheet, downloaded with *File → Download → Comma-separated values*, goes in through **Puzzle Up → Import Responses from Google Sheet (CSV)...**; each participant sends after every level, so rows repeat, and the import adds only new ones. **Send my answers** stays as a spare way when sending is off (`FormField` empty): on a phone it opens the share sheet (WhatsApp, Mail), on a computer it downloads the file, and those files go in through **Import Participant Files...**.
 

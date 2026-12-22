@@ -25,10 +25,11 @@ namespace Match3Engine.EditorTools
         [MenuItem("Puzzle Up/Playtest Report")]
         private static void WriteReport()
         {
-            List<PlaytestRecord> records = PlaytestLog.ReadAll(PlaytestLog.AttemptsPath);
+            List<PlaytestRecord> all = PlaytestLog.ReadAll(PlaytestLog.AttemptsPath);
+            List<PlaytestRecord> records = PlaytestAnalysis.UserTestOnly(all);
             if (records.Count == 0)
             {
-                Debug.LogWarning("Playtest Report: no playtests yet. Use 'Play it yourself' in the designer first. Looked in " + PlaytestLog.AttemptsPath);
+                Debug.LogWarning("Playtest Report: no user test yet. Run one with 'User test' in the studio, or import the answers first. Looked in " + PlaytestLog.AttemptsPath);
                 return;
             }
 
@@ -42,7 +43,8 @@ namespace Match3Engine.EditorTools
             StringBuilder report = new StringBuilder();
             report.AppendLine("# Playtest report");
             report.AppendLine();
-            report.AppendLine("Generated " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm", culture) + " from " + records.Count + " logged rows.");
+            report.AppendLine("Generated " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm", culture) + " from " + records.Count + " logged rows of the user test. "
+                + (all.Count - records.Count) + " rows of levels played outside it are left out.");
             report.AppendLine("Each person-and-level session counts as one player. The model column is " + settings.populationSize + " simulated players on the same level.");
             report.AppendLine();
             report.AppendLine("**Read with care:** with a handful of people, a difference of one player moves these percentages a lot, which is why each real-player rate carries its 95% confidence interval (Wilson). Buying and quitting were stated choices with no real money involved.");
@@ -132,7 +134,7 @@ namespace Match3Engine.EditorTools
             }
 
             List<CalibrationTarget> targets = new List<CalibrationTarget>();
-            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath), settings.nearMissProgress))
+            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestAnalysis.UserTestOnly(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath)), settings.nearMissProgress))
             {
                 LevelData level = LoadLevel(human.levelKey);
                 if (level == null || human.players < minPlayersToCalibrate) continue;
@@ -368,12 +370,19 @@ namespace Match3Engine.EditorTools
             {
                 if (survey.levelKey != levelKey) continue;
 
-                Estimate difficulty = Stats.Mean(survey.difficulty);
-                Estimate fun = Stats.Mean(survey.fun);
-                report.AppendLine("Survey, " + survey.Answers + " answers (1 to 5): difficulty **" + difficulty.value.ToString("0.0", culture) + " ± " + difficulty.Margin.ToString("0.0", culture)
-                    + "**, fun **" + fun.value.ToString("0.0", culture) + " ± " + fun.Margin.ToString("0.0", culture) + "**.");
+                report.AppendLine("Survey (1 to 5): difficulty " + Average(survey.difficulty)
+                    + ", would play another like it " + Average(survey.playAgain)
+                    + ", fun (asked of the first participants only) " + Average(survey.fun) + ".");
                 report.AppendLine();
             }
+        }
+
+        // The mean of some answers with its margin and their number, e.g. "**3.5 ± 0.8** (6 answers)"
+        private static string Average(List<float> answers)
+        {
+            if (answers.Count == 0) return "— (0 answers)";
+            Estimate mean = Stats.Mean(answers);
+            return "**" + mean.value.ToString("0.0", culture) + " ± " + mean.Margin.ToString("0.0", culture) + "** (" + answers.Count + " answers)";
         }
 
         private static string Percent(float fraction)
