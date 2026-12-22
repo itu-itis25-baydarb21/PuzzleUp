@@ -18,6 +18,7 @@ namespace Match3Engine.View
         [SerializeField] private AudioClip rocketClip;
         [SerializeField] private AudioClip blastClip;
         [SerializeField] private AudioClip colorBombClip;
+        [SerializeField] private AudioClip propellerClip;
         [SerializeField] private AudioClip winClip;
         [SerializeField] private AudioClip loseClip;
 
@@ -60,6 +61,7 @@ namespace Match3Engine.View
             if (rocketClip == null) rocketClip = Make("Rocket", 0.35f, WhooshWave);
             if (blastClip == null) blastClip = Make("Blast", 0.6f, BoomWave);
             if (colorBombClip == null) colorBombClip = Make("ColorBomb", 0.55f, SparkleWave);
+            if (propellerClip == null) propellerClip = Make("Propeller", 0.5f, WhirrWave);
             if (winClip == null) winClip = Make("Win", 0.9f, FanfareWave);
             if (loseClip == null) loseClip = Make("Lose", 0.7f, SighWave);
         }
@@ -84,6 +86,7 @@ namespace Match3Engine.View
                 case TileType.RocketHorizontal:
                 case TileType.RocketVertical: Play(rocketClip, Random.Range(0.95f, 1.08f), 0.8f); break;
                 case TileType.TNT: Play(blastClip, 1f, 1f); break;
+                case TileType.Propeller: Play(propellerClip, Random.Range(0.95f, 1.08f), 0.8f); break;
                 case TileType.ColorBomb: Play(colorBombClip, 1f, 0.9f); break;
             }
         }
@@ -185,6 +188,15 @@ namespace Match3Engine.View
             float thump = Sine(70f * Mathf.Exp(-t * 3f) + 30f, t) * Mathf.Exp(-t * 6f);
             float rumble = boomState * 3f * Mathf.Exp(-t * 5f);
             return 0.75f * thump + 0.5f * rumble;
+        }
+
+        // Blades beating the air, faster and higher as it gets away
+        private static float WhirrWave(float t, float length)
+        {
+            float progress = t / length;
+            float beat = 0.6f + 0.4f * Sine(24f + 10f * progress, t);
+            float tone = Sine(230f + 160f * progress, t) + 0.4f * Sine(460f + 320f * progress, t);
+            return 0.35f * beat * tone * Mathf.Sin(Mathf.PI * Mathf.Sqrt(progress));
         }
 
         // A quick run of bright, rising notes

@@ -114,6 +114,7 @@ namespace Match3Engine.Playtest
             StartAttempt();
 
             swipeInput.enabled = true;
+            gameController.ShowHints = true;
             watchControls.SetHumanMode(true);
             if (turkish) botLabel.text = "Taşları değiştirmek için kaydır.";
             IsActive = true;
@@ -126,6 +127,7 @@ namespace Match3Engine.Playtest
 
             IsActive = false;
             swipeInput.enabled = false;
+            gameController.ShowHints = false;
             offerPanel.SetActive(false);
             giveUpButton.gameObject.SetActive(false);
             watchControls.SetHumanMode(false);
@@ -206,7 +208,8 @@ namespace Match3Engine.Playtest
                 goalProgress = progress.GoalProgress,
                 offered = offered,
                 bought = bought,
-                seconds = Time.time - attemptStart
+                seconds = Time.time - attemptStart,
+                device = PlaytestLog.Device
             });
 
             // After a loss the person chooses: try again, or say they would stop playing here
@@ -228,7 +231,8 @@ namespace Match3Engine.Playtest
                 attempt = attempt,
                 outcome = "gave_up",
                 goalProgress = gameController.Progress.GoalProgress,
-                movesLeft = gameController.Progress.MovesLeft
+                movesLeft = gameController.Progress.MovesLeft,
+                device = PlaytestLog.Device
             });
 
             if (inSession && Finished != null) Finished("gave_up");

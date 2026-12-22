@@ -38,6 +38,9 @@ namespace Match3Engine.View
         [SerializeField] private float colorBombShake = 0.14f;
         [SerializeField] private float shakeDuration = 0.25f;
 
+        // Degrees per second
+        private const float propellerSpin = 1080f;
+
         // Drawn above the tiles, which use order 0
         private const int sortingOrder = 10;
 
@@ -104,6 +107,11 @@ namespace Match3Engine.View
                     }
                     Fireball(at, 4f);
                     Shake(tntShake * 1.4f);
+                    break;
+
+                case BlastShape.Propeller:
+                    Ring(at, 2.2f, color);
+                    if (blast.target.HasValue) FlyPropeller(blast, spriteFor);
                     break;
 
                 case BlastShape.Square:
@@ -177,6 +185,54 @@ namespace Match3Engine.View
                 Vector2 now = from + direction * (distance * t);
                 rocket.transform.position = new Vector3(now.x, now.y, -0.45f);
             }, Color.white));
+        }
+
+        // Spins up off the board, swings over in an arc and comes down on its target, with its cargo under it
+        private void FlyPropeller(Blast blast, System.Func<TileType, Sprite> spriteFor)
+        {
+            Vector2 from = blast.position;
+            Vector2 to = blast.target.Value;
+            Vector2 side = Vector2.Perpendicular(to - from) * 0.18f;
+            float duration = BlastTimeline.FlightTime(blast.position, blast.target.Value);
+            float spin = duration * propellerSpin;
+
+            Glide(spriteFor(TileType.Propeller), from, to, side, duration, 1f, spin, 5);
+            if (blast.cargo != TileType.None) Glide(spriteFor(blast.cargo), from, to, side, duration, 0.75f, 0f, 4);
+
+            StartCoroutine(Later(duration, () =>
+            {
+                Ring(to, 1.8f, ColorFor(TileType.Propeller));
+                if (blast.cargo == TileType.None) Shake(rocketShake);
+            }));
+        }
+
+        private void Glide(Sprite sprite, Vector2 from, Vector2 to, Vector2 side, float duration, float size, float spin, int orderOffset)
+        {
+            if (sprite == null) return;
+
+            SpriteRenderer flyer = TakeFlash();
+            flyer.sprite = sprite;
+            flyer.sortingOrder = sortingOrder + orderOffset;
+            float fit = size / Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
+
+            StartCoroutine(Fade(flyer, duration, t =>
+            {
+                // Hangs for a moment, then goes; largest half way, as if nearer to the player
+                float gone = t * t * (3f - 2f * t);
+                float height = Mathf.Sin(Mathf.PI * t);
+                Vector2 now = Vector2.Lerp(from, to, gone) + side * height;
+
+                flyer.transform.position = new Vector3(now.x, now.y, -0.45f);
+                flyer.transform.rotation = Quaternion.Euler(0f, 0f, -spin * t);
+                float scale = fit * (1f + 0.45f * height);
+                flyer.transform.localScale = new Vector3(scale, scale, 1f);
+            }, Color.white, false));
+        }
+
+        private static IEnumerator Later(float seconds, System.Action action)
+        {
+            yield return new WaitForSeconds(seconds);
+            action();
         }
 
         // A white-hot middle inside an orange ball, and the shock wave running ahead of it
@@ -281,14 +337,14 @@ namespace Match3Engine.View
             }, color));
         }
 
-        private IEnumerator Fade(SpriteRenderer flash, float duration, System.Action<float> shape, Color color)
+        private IEnumerator Fade(SpriteRenderer flash, float duration, System.Action<float> shape, Color color, bool fades = true)
         {
             flash.gameObject.SetActive(true);
 
             for (float t = 0f; t < 1f; t += Time.deltaTime / duration)
             {
                 shape(t);
-                flash.color = new Color(color.r, color.g, color.b, 1f - Ease.InCubic(t));
+                flash.color = new Color(color.r, color.g, color.b, fades ? 1f - Ease.InCubic(t) : 1f);
                 yield return null;
             }
 

@@ -172,7 +172,7 @@ namespace Match3Engine.Tests
             sim.Board.SetTile(0, 0, TileType.TNT);
             sim.Board.SetTile(8, 8, TileType.ColorBomb);
 
-            foreach (TileType partner in new[] { TileType.RocketHorizontal, TileType.TNT, TileType.ColorBomb, TileType.Blue })
+            foreach (TileType partner in new[] { TileType.RocketHorizontal, TileType.TNT, TileType.Propeller, TileType.ColorBomb, TileType.Blue })
             {
                 CascadeStep step = Swap(TileType.ColorBomb, partner);
                 BlastTimeline timeline = new BlastTimeline(step.activated);

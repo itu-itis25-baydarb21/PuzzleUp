@@ -265,6 +265,13 @@ namespace Match3Engine.View
             tileViews[slot.x, slot.y].Charge();
         }
 
+        // Points out a move to a player who has been looking for one
+        public void ShowHint(MoveHint hint)
+        {
+            foreach (Vector2Int slot in hint.tiles)
+                tileViews[slot.x, slot.y].Beckon(slot == hint.from ? hint.to - hint.from : Vector2.zero);
+        }
+
         // A strong crate that took a hit shows its weaker self and shakes
         public void HitCrates(List<PlacedTile> crates, System.Func<TileType, Sprite> getSpriteFunc)
         {

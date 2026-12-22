@@ -35,6 +35,9 @@ namespace Match3Engine.Playtest
 
         // The game rules it was played under (GameSimulation.RulesVersion)
         public int rules = GameSimulation.RulesVersion;
+
+        // Which browser it was played in (PlaytestLog.Device); empty when people share one computer
+        public string device = "";
     }
 
     // A participant's answers after one level of a playtest session
@@ -66,7 +69,7 @@ namespace Match3Engine.Playtest
     // so the same level can be given to the simulated players later.
     public static class PlaytestLog
     {
-        public const string Header = "time,session,level_key,level,attempt,outcome,moves_left,moves_used,goal_progress,offered,bought,seconds,rules";
+        public const string Header = "time,session,level_key,level,attempt,outcome,moves_left,moves_used,goal_progress,offered,bought,seconds,rules,device";
 
         private static readonly CultureInfo culture = CultureInfo.InvariantCulture;
 
@@ -74,9 +77,27 @@ namespace Match3Engine.Playtest
         public static string AttemptsPath => Path.Combine(Folder, "attempts.csv");
         public static string LevelPath(string key) => Path.Combine(Folder, "level_" + key + ".json");
         public static string SurveyPath => Path.Combine(Folder, "survey.csv");
+        private static string DevicePath => Path.Combine(Folder, "device.txt");
         private static string ParticipantsPath => Path.Combine(Folder, "participants.txt");
 
         public const string SurveyHeader = "time,participant,session,level_key,level,position,outcome,difficulty,fun,play_again";
+
+        // A few random letters that stay the same in one browser, so that someone who opens the test again is
+        // not counted as a new player. They say nothing about the person or the phone. Empty outside a
+        // browser, where several people take turns on the same computer.
+        public static string Device
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                Directory.CreateDirectory(Folder);
+                if (!File.Exists(DevicePath)) File.WriteAllText(DevicePath, System.Guid.NewGuid().ToString("N").Substring(0, 8));
+                return File.ReadAllText(DevicePath).Trim();
+#else
+                return "";
+#endif
+            }
+        }
 
         // Hands out participant numbers 1, 2, 3... that survive between runs of the game
         public static int NextParticipant()
@@ -199,7 +220,8 @@ namespace Match3Engine.Playtest
                 record.offered ? "1" : "0",
                 record.bought ? "1" : "0",
                 record.seconds.ToString("0.#", culture),
-                record.rules.ToString(culture)
+                record.rules.ToString(culture),
+                record.device ?? ""
             });
         }
 
@@ -223,6 +245,7 @@ namespace Match3Engine.Playtest
             float.TryParse(parts[11], NumberStyles.Float, culture, out record.seconds);
             // Rows from before the rules were noted down end here; all of them were played under the first ones
             if (parts.Length < 13 || !int.TryParse(parts[12], NumberStyles.Integer, culture, out record.rules)) record.rules = 1;
+            record.device = parts.Length > 13 ? parts[13].Trim() : "";
             return record;
         }
 

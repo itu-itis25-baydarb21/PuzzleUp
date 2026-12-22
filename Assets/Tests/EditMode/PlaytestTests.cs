@@ -147,5 +147,25 @@ namespace Match3Engine.Tests
             Assert.That(surveys, Has.Count.EqualTo(1));
             Assert.That(surveys[0].session, Is.EqualTo("P17-aaaa-1"));
         }
+
+        [Test]
+        public void SomeoneOpeningTheTestAgain_IsNotASecondPlayer()
+        {
+            PlaytestRecord first = Row("P10-aaaa-1", 1, "lost"), firstAgain = Row("P10-aaaa-1", 2, "won");
+            PlaytestRecord replay = Row("P99-bbbb-1", 1, "won"), otherLevel = Row("P99-bbbb-2", 1, "won", level: "lvl2");
+            PlaytestRecord someoneElse = Row("P20-cccc-1", 1, "won"), shared = Row("P1-dddd-1", 1, "won"), sharedToo = Row("P2-eeee-1", 1, "won");
+
+            first.time = "2026-12-21T10:00:00"; firstAgain.time = "2026-12-21T10:02:00";
+            replay.time = "2026-12-22T09:00:00"; otherLevel.time = "2026-12-22T09:05:00";
+            first.device = firstAgain.device = replay.device = otherLevel.device = "phone1";
+            someoneElse.device = "phone2";
+
+            // The order of the rows does not matter; people sharing one computer have no device
+            List<PlaytestRecord> kept = PlaytestAnalysis.FirstPlaysOnly(new List<PlaytestRecord> { replay, first, firstAgain, otherLevel, someoneElse, shared, sharedToo });
+            Assert.That(kept, Is.EqualTo(new List<PlaytestRecord> { first, firstAgain, otherLevel, someoneElse, shared, sharedToo }));
+
+            Assert.That(PlaytestLog.FromCsv(PlaytestLog.ToCsv(someoneElse)).device, Is.EqualTo("phone2"));
+            Assert.That(PlaytestLog.FromCsv("t,s,k,l,1,won,3,9,1,0,0,40").device, Is.EqualTo(""));
+        }
     }
 }

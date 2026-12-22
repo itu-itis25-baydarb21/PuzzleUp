@@ -47,7 +47,7 @@ namespace Match3Engine.Tests
         }
 
         private LevelData EasyLevel() { return MakeLevel(25, 20); }
-        private LevelData MediumLevel() { return MakeLevel(11, 20); }
+        private LevelData MediumLevel() { return MakeLevel(10, 20); }
         private LevelData HardLevel() { return MakeLevel(7, 30); }
 
         [Test]

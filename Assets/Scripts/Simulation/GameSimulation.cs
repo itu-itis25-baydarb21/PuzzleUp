@@ -12,8 +12,8 @@ namespace Match3Engine.Simulation
     {
         // Goes up whenever the same moves would play out differently, so that what real people did under
         // one set of rules is never compared with bots playing under another. 1: power-ups did not combine
-        // or set each other off. 2: they do.
-        public const int RulesVersion = 2;
+        // or set each other off. 2: they do. 3: four in a square match, and make a propeller.
+        public const int RulesVersion = 3;
 
         public BoardModel Board { get; private set; }
         public LevelProgress Progress { get; private set; }
@@ -88,7 +88,7 @@ namespace Match3Engine.Simulation
             matchSystem = new MatchSystem(Board);
             gravitySystem = new GravitySystem(Board);
             spawnSystem = new SpawnSystem(Board, level.availableTileTypes, random);
-            powerUpSystem = new PowerUpSystem(Board);
+            powerUpSystem = new PowerUpSystem(Board, type => Progress.GetRemaining(type));
             moveFinder = new MoveFinder(Board, matchSystem, powerUpSystem);
         }
 
@@ -182,6 +182,44 @@ namespace Match3Engine.Simulation
         public bool IsValidMove(Vector2Int a, Vector2Int b)
         {
             return Progress.State == LevelState.Playing && moveFinder.IsValidMove(a, b);
+        }
+
+        // Which tiles to point at to show someone a move: the one to drag, and those it would match with.
+        // For a power-up, just the two slots of the move.
+        public MoveHint HintFor(Move move)
+        {
+            MoveHint hint = new MoveHint { from = move.a, to = move.b };
+
+            TileType typeA = Board.GetTile(move.a.x, move.a.y);
+            TileType typeB = Board.GetTile(move.b.x, move.b.y);
+            if (powerUpSystem.IsPowerUp(typeA) || powerUpSystem.IsPowerUp(typeB))
+            {
+                hint.tiles.Add(move.a);
+                if (move.b != move.a) hint.tiles.Add(move.b);
+                return hint;
+            }
+
+            Board.SetTile(move.a.x, move.a.y, typeB);
+            Board.SetTile(move.b.x, move.b.y, typeA);
+            HashSet<Vector2Int> matched = matchSystem.FindMatches(move.a, move.b).matchedTiles;
+            Board.SetTile(move.a.x, move.a.y, typeA);
+            Board.SetTile(move.b.x, move.b.y, typeB);
+
+            // The tile that lands in the match is the one to drag
+            if (!matched.Contains(move.b))
+            {
+                hint.from = move.b;
+                hint.to = move.a;
+            }
+
+            foreach (Vector2Int slot in matched)
+            {
+                // Crates and stones beside the match are not part of it
+                if (TileTypes.IsObstacle(Board.GetTile(slot.x, slot.y))) continue;
+                hint.tiles.Add(slot == move.a ? move.b : slot == move.b ? move.a : slot);
+            }
+
+            return hint;
         }
 
         // The colour a tapped colour ball takes

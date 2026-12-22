@@ -14,6 +14,10 @@ namespace Match3Engine.View
         private const float tntSpeed = 0.045f;
         private const float boardSpeed = 0.06f;
 
+        // A propeller takes a moment to get going, then this long per slot
+        private const float takeOff = 0.3f;
+        private const float flightSpeed = 0.045f;
+
         // A colour ball picks its tiles one by one, but never takes longer than this over it
         private const float ballStart = 0.1f;
         private const float ballSpread = 0.45f;
@@ -33,6 +37,12 @@ namespace Match3Engine.View
         // When each slot is hit for the first time
         public readonly Dictionary<Vector2Int, float> reached = new Dictionary<Vector2Int, float>();
 
+        // How long a propeller is in the air
+        public static float FlightTime(Vector2Int from, Vector2Int to)
+        {
+            return takeOff + (to - from).magnitude * flightSpeed;
+        }
+
         public BlastTimeline(List<Blast> blasts)
         {
             int volley = 0;
@@ -42,6 +52,7 @@ namespace Match3Engine.View
             float fireStep = volley > 0 ? Mathf.Min(volleyStep, volleySpread / volley) : 0f;
             float volleyStart = ballStart + volley * turnStep + breath;
             int turned = 0;
+            Dictionary<Blast, float> landings = new Dictionary<Blast, float>();
 
             for (int i = 0; i < blasts.Count; i++)
             {
@@ -54,9 +65,11 @@ namespace Match3Engine.View
                     start = volleyStart + turned * fireStep;
                     turned++;
                 }
+                else if (blast.carriedBy != null) start = landings[blast.carriedBy];
                 else if (i > 0) start = reached[blast.position];
 
                 starts.Add(start);
+                if (blast.shape == BlastShape.Propeller) landings[blast] = start + (blast.target.HasValue ? FlightTime(blast.position, blast.target.Value) : 0f);
 
                 for (int s = 0; s < blast.slots.Count; s++)
                 {
@@ -79,6 +92,7 @@ namespace Match3Engine.View
 
             switch (blast.shape)
             {
+                case BlastShape.Propeller: return blast.target == blast.slots[index] ? FlightTime(blast.position, blast.slots[index]) : distance * tntSpeed;
                 case BlastShape.Square:
                 case BlastShape.BigSquare: return distance * tntSpeed;
                 case BlastShape.Board: return offset.magnitude * boardSpeed;

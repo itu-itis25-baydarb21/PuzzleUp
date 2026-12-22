@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 128 edit-mode tests that run whole games with no scene |
+| Tests | 148 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -17,7 +17,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 Assets/
 ├── Scenes/SampleScene.unity      Single gameplay scene
 ├── Prefabs/TilePrefab.prefab     One tile: SpriteRenderer + TileView
-├── Sprites/                      Tile and power-up sheets, crate/ice placeholders, and UI/ (backdrop, cell, badge, tick; generated)
+├── Sprites/                      Tile and power-up sheets, propeller/crate/ice placeholders, and UI/ (backdrop, cell, badge, tick; generated)
 ├── Scripts/
 │   ├── Match3Engine.asmdef       Assembly for all game code
 │   ├── Core/                     Data model + on-screen controller
@@ -42,6 +42,7 @@ Assets/
 │   │   └── InputSystem.cs        MonoBehaviour: swipe → swap request (disabled in the scene)
 │   ├── Simulation/               A whole game with no visuals (pure C#)
 │   │   ├── GameSimulation.cs     Resolves a full move instantly; owns board, progress, systems
+│   │   ├── MoveHint.cs           A move as it is shown to a player: what to drag, and what it matches with
 │   │   ├── TurnResult.cs         What a move did, as steps the view can replay
 │   │   └── MovePreview.cs        What a swap would destroy straight away
 │   ├── Players/                  Simulated players: who they are, when they pay, when they quit (pure C#)
@@ -70,6 +71,7 @@ Assets/
 │   ├── View/                     Presentation
 │   │   ├── BoardView.cs          Grid of TileViews, camera fitting
 │   │   ├── TileView.cs           One tile: eased slides, drops, pops, squash and wobble
+│   │   ├── HintTimer.cs          Points out a move to a person who has been still for a while
 │   │   ├── BoardEffects.cs       Pooled particles, power-up beams and rings, camera shake, confetti
 │   │   ├── GameAudio.cs          Sounds, synthesised at start-up: swap, match, crate, power-ups, win, lose
 │   │   ├── Ease.cs               Easing curves and a tween coroutine
@@ -139,7 +141,7 @@ One enum covers both tile families, and their order matters:
 
 - `None` — empty cell
 - `Red, Blue, Green, Yellow, Purple, Pink` — base colours. `MatchSystem.IsBaseColor` relies on these being the contiguous range `Red..Pink`.
-- `RocketHorizontal, RocketVertical, TNT, ColorBomb` — power-ups
+- `RocketHorizontal, RocketVertical, TNT, ColorBomb`, and `Propeller` at the end of the enum — power-ups (`TileTypes.IsPowerUp`)
 - `Crate, Hole, Crate2, Crate3, Ice, Stone, Chain` — obstacles. New values are added at the end so the numbers saved in levels and scenes never shift. `TileTypes.IsCrate`, `IsObstacle` and `Weakened` hold the shared rules.
 
 ### Obstacles
@@ -264,18 +266,20 @@ Steps:
 
 1. **Horizontal runs** of 3+ identical base colours, row by row.
 2. **Vertical runs** of 3+, column by column.
-3. **Merge** any runs that share a cell, repeated until stable. This is what turns a crossing row and column into a single L/T group.
-4. **Classify** each merged group by its tile count and bounding box:
+3. **2×2 squares** of one colour.
+4. **Merge** any of these that share a cell, repeated until stable. This is what turns a crossing row and column into a single L/T group.
+5. **Classify** each merged group by its shape, the strongest first:
 
 | Group | Result |
 |---|---|
-| 3 tiles | Clear only |
+| 5 or more in a straight line | `ColorBomb` |
+| A row and a column that cross (L, T or cross) | `TNT` |
 | 4 in a row | `RocketVertical` (clears its column: the rocket points across the match, as in Candy Crush and Royal Match) |
 | 4 in a column | `RocketHorizontal` (clears the row) |
-| 5+ tiles, bounding box narrower than 5 (L / T shape) | `TNT` |
-| 5+ tiles, 5 or more in a straight line | `ColorBomb` |
+| A 2×2 square, with or without a line of three on it | `Propeller` |
+| 3 in a line | Clear only |
 
-5. **Place** the power-up: at the swapped cell if it is in the group; otherwise (cascades) at the cell with the most in-group neighbours, i.e. the intersection.
+6. **Place** the power-up: at the swapped cell if it is in the group; otherwise (cascades) at the cell with the most in-group neighbours, i.e. the intersection.
 
 Power-up tiles are never part of a match (`IsBaseColor` filters them out).
 
@@ -288,6 +292,7 @@ Power-up tiles are never part of a match (`IsBaseColor` filters them out).
 | `RocketVertical` | Entire column |
 | `TNT` | 3×3 around the tile, clamped to the board |
 | `ColorBomb` | Every tile of the colour it was swapped with; tapped or set off by another, the colour there is most of |
+| `Propeller` | The four tiles beside it, and one more anywhere on the board that it flies to |
 
 Two swapped into each other make one bigger explosion, as in Royal Match, centred where the player dropped the first:
 
@@ -296,14 +301,18 @@ Two swapped into each other make one bigger explosion, as in Royal Match, centre
 | Rocket + rocket | The row and the column, whichever way the two pointed |
 | Rocket + TNT | Three rows and three columns |
 | TNT + TNT | 7×7 |
-| Colour ball + rocket or TNT | Every tile of the most common colour becomes that power-up and fires. Rockets alternate between rows and columns in a checkerboard, not at random, so that `PreviewMove` shows a bot exactly what will happen |
+| Propeller + rocket or TNT | The propeller breaks the four tiles beside it and carries the other along; it goes off where they land (`Blast.cargo`, `carriedBy`) |
+| Propeller + propeller | Three fly out, each to its own target |
+| Colour ball + rocket, TNT or propeller | Every tile of the most common colour becomes that power-up and fires. Rockets alternate between rows and columns in a checkerboard, not at random, so that `PreviewMove` shows a bot exactly what will happen |
 | Colour ball + colour ball | The whole board |
+
+**Where a propeller flies** (`ChooseTarget`): to an obstacle the goals still need, then a colour they need, then any other obstacle, then anything. Among equals it takes the farthest, and never a slot that is already being hit or another power-up. Nothing about it is random, so a bot weighing the move sees where it will land.
 
 **Chain reactions.** Any power-up an explosion reaches goes off too, and so on until none is left. One held by a chain only loses its chain.
 
 Every explosion is a `Blast` (where, what, its shape and its slots), listed in the order they happen in `MatchResult.blasts` and then `CascadeStep.activated`. `MatchResult.hits` counts how many blasts reached each slot: a strong crate loses one layer per blast. A tile turned by a colour ball still counts for its own colour's goal.
 
-**`GameSimulation.RulesVersion`** goes up whenever the same moves would play out differently; combinations and chain reactions made it 2. It is written with every playtest attempt (see `CurrentRulesOnly`).
+**`GameSimulation.RulesVersion`** goes up whenever the same moves would play out differently; combinations and chain reactions made it 2, matching squares and the propeller made it 3. It is written with every playtest attempt (see `CurrentRulesOnly`).
 
 ### `GravitySystem`
 `Refill(spawner)` refills the board the way Candy Crush does, repeating until nothing more can happen:
@@ -315,7 +324,7 @@ Every explosion is a `Blast` (where, what, its shape and its slots), listed in t
 Every fall, slide and new tile is recorded in order in `LastRefill` as a `RefillEvent` (a move from one slot to another, or a spawn with its type), and becomes `CascadeStep.refill`. A slot with no way in at all, such as one walled in by stones on every side above, stays empty until something breaks. `ApplyGravity` is the straight-falls part on its own.
 
 ### `SpawnSystem`
-`SpawnAt(x, y)` puts a uniformly random entry from `availableTileTypes` into one slot, using the simulation's seeded `System.Random`; the refill calls it for each new tile. `FillWithoutMatches` deals a whole board, skipping any colour that would complete a line of three.
+`SpawnAt(x, y)` puts a uniformly random entry from `availableTileTypes` into one slot, using the simulation's seeded `System.Random`; the refill calls it for each new tile. `FillWithoutMatches` deals a whole board, skipping any colour that would complete a line of three or a 2×2 square.
 
 ### `MoveFinder`
 The single definition of a legal move. **A move whose two slots are the same is a tap**: it is valid on any power-up, which then fires where it stands. Otherwise it is used by the simulation and available to bots. `IsValidMove(a, b)` requires two neighbouring cells on the board and either a power-up among them, or that the swap puts one of the two tiles into a line of three (checked with `MatchSystem.HasMatchAt`, on the model, then undone). `FindValidMoves()` lists every legal swap and tap once; `HasValidMove()` stops at the first.
@@ -400,9 +409,9 @@ Every number above is a field on `PlayerModelSettings`, a `ScriptableObject`. Th
 
 | Level | First-try pass | Attempts to pass | Revenue per 100 | Quit | Near miss (of fails) |
 |---|---|---|---|---|---|
-| `Example_Easy` (25 moves, 20 + 20) | 100% | 1.0 | 0.0 | 0% | 100% |
-| `Example_Medium` (11 moves, 20 + 20) | 38% | 2.1 | 9.0 | 15% | 45% |
-| `Example_Hard` (7 moves, 30 + 30) | 1% | 1.3 | 0.3 | 99% | 2% |
+| `Example_Easy` (25 moves, 20 + 20) | 100% | 1.0 | 0.0 | 0% | none failed |
+| `Example_Medium` (11 moves, 20 + 20) | 57% | 1.7 | 6.0 | 4% | 48% |
+| `Example_Hard` (7 moves, 30 + 30) | 1% | 2.7 | 1.3 | 93% | 5% |
 
 This is the shape the game is built on: the easy level earns nothing, the hard one loses almost everyone, and the one in between makes the money at the cost of some players.
 
@@ -478,10 +487,12 @@ A reusable minus / value / plus control with `min`, `max` and `step`. `Changed` 
 ### Playing it yourself
 **Play it yourself** puts the level on the board for a person, using the swipe `InputSystem`, so the player model's assumptions can be checked against real people. `HumanPlaytest` handles the session:
 
-- **Every attempt is logged** to `Playtest/attempts.csv` in `Application.persistentDataPath`: session, level, attempt number, won or lost, moves left and used, goal progress, whether extra moves were offered and bought, time taken, and the version of the game rules. The level itself is saved next to it as `level_<key>.json`, where the key is a hash of its JSON.
+- **Every attempt is logged** to `Playtest/attempts.csv` in `Application.persistentDataPath`: session, level, attempt number, won or lost, moves left and used, goal progress, whether extra moves were offered and bought, time taken, the version of the game rules, and the device. The level itself is saved next to it as `level_<key>.json`, where the key is a hash of its JSON.
 - **A near miss** (the same threshold as the player model, 85% of the goal) shows "So close! Buy 5 more moves for $1?". Buying adds the moves through `GameController.AddMoves` and play continues. No money changes hands; it records the stated choice.
 - **After a loss** the person can press Play Again or **I'd stop playing here**, which logs a `gave_up` row and returns to the designer.
 - One session (one press of the button) counts as one player. A new person should start a new session.
+- **The device** (`PlaytestLog.Device`) is eight random characters a browser makes up once and keeps. It says nothing about the person; it only lets the report see that a test was opened again on the same phone. It is empty outside a browser, where people take turns on one computer. Clearing the browser's data makes a new one.
+- **A hint** (`HintTimer`) points out a move after 5 seconds without a touch, and again every 3: its tiles swell, and the one to drag leans the way it should go. It picks any move that makes a match rather than the best one, so it keeps people from getting stuck without playing for them. Bots never see it.
 
 ### A user test (`PlaytestSession`)
 **User test** on the studio screen runs the fixed test for one participant, so the device can be handed over:
@@ -497,7 +508,7 @@ The attempts go to the usual log, under a session named after the participant an
 
 **For people who play in a browser** (WebGL build), the log lives in the browser's own storage, out of reach. **Save my answers** on the thank-you page downloads all of it (attempts, survey and the levels) as one text file, through `Plugins/WebGL/PlaytestDownload.jslib`, for the participant to send back. On a desktop it writes the same file into the data folder. **Puzzle Up → Import Participant Files...** merges a folder of those files into this computer's log, skipping rows it already has, so the report and the calibration include everyone.
 
-**Puzzle Up → Playtest Report** (editor menu) takes the attempts made inside a user test (`PlaytestAnalysis.UserTestOnly`; levels played from the designer are left out, because someone who practised a level first would count as two people), and played under today's rules (`CurrentRulesOnly`; the bots always play by those, and rows from before the rules were noted count as version 1), groups them by level and session, runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's averages are given for each level. The calibration uses the same rows. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
+**Puzzle Up → Playtest Report** (editor menu) takes the attempts made inside a user test (`PlaytestAnalysis.UserTestOnly`; levels played from the designer are left out, because someone who practised a level first would count as two people), and played under today's rules (`CurrentRulesOnly`; the bots always play by those, and rows from before the rules were noted count as version 1), keeps only the first time each level was played on each device (`FirstPlaysOnly`; someone who opens the test again already knows the levels and would count as a second person), groups them by level and session, runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's averages are given for each level. The calibration uses the same rows. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
 
 ## 9. Studio
 
@@ -570,7 +581,9 @@ Modelled on Royal Match and Candy Crush. All timings are constants or Inspector 
 | Rocket | Two rockets fly out along its row or column, and each tile pops as they pass it; a light beam and a small camera shake |
 | TNT | A fireball and a shock wave; tiles pop from the middle outwards; strongest shake |
 | Colour ball | It swells and shakes while it reaches out to its tiles one by one, and goes last |
-| Colour ball + rocket or TNT | The tiles turn one by one, nearest first, then fire in the same order |
+| Propeller | Spins up, swings over in an arc and lands with a ring; a rocket or TNT it carries hangs under it and goes off on landing |
+| Hint | The tiles of a possible move swell twice, 1.1 s |
+| Colour ball + rocket, TNT or propeller | The tiles turn one by one, nearest first, then fire in the same order |
 | Two colour balls | Rings sweep over the whole board |
 | Power-up waiting | Breathes slowly, so it stands out |
 | Button pressed | Gives a little under the finger and springs back (`PressScale`) |
@@ -587,7 +600,7 @@ The simulation settles an explosion at once; `BlastTimeline` works out when each
 One `ParticleSystem` (always running, fed only by `Emit`) and a small pool of sprite renderers for beams and rings, all made at start-up from a generated soft-circle sprite, so nothing is instantiated per event. Colours per tile type are set in the Inspector. `Shake` moves the camera and returns it to where it was; `GameController.StartLevel` calls `ResetCamera` before re-centring.
 
 ### `GameAudio`
-Every sound is synthesised in code when the game starts (`AudioClip.Create`), so there are no audio files: a pop for a match, a click for a swap, a knock for a crate or chain, a whoosh for a rocket, a thump for TNT, a run of rising notes for a colour bomb, a short fanfare for a win and two falling notes for a loss. Each chain reaction plays the match a semitone higher, as in Candy Crush. Eight `AudioSource`s take turns, so each sound keeps its own pitch. The same sound is not restarted within 50 ms, so a fast bot does not stack it into a roar. A clip set in the Inspector replaces the synthesised one, which is how real recordings would go in. `GameController` adds the component itself if none is assigned; `Muted` is saved in `PlayerPrefs`.
+Every sound is synthesised in code when the game starts (`AudioClip.Create`), so there are no audio files: a pop for a match, a click for a swap, a knock for a crate or chain, a whoosh for a rocket, a thump for TNT, a whirr for a propeller, a run of rising notes for a colour bomb, a short fanfare for a win and two falling notes for a loss. Each chain reaction plays the match a semitone higher, as in Candy Crush. Eight `AudioSource`s take turns, so each sound keeps its own pitch. The same sound is not restarted within 50 ms, so a fast bot does not stack it into a roar. A clip set in the Inspector replaces the synthesised one, which is how real recordings would go in. `GameController` adds the component itself if none is assigned; `Muted` is saved in `PlayerPrefs`.
 
 ### `TileView`
 Holds a `SpriteRenderer`. `UpdateVisuals` assigns the sprite and rescales it to fit 0.88 of a cell regardless of source size, and cancels any running effect. It has two ways of moving:
@@ -624,7 +637,7 @@ Sits on the `HudCanvas` and wires the buttons to `BotPlayer`: three speed button
 
 `Level_01` is the earlier plain level: 8 × 8, 20 moves, 20 Red and 20 Blue, no obstacles.
 
-`tileSprites` on `GameController` has ten mappings — the five colours, the four power-ups and the crate. A hole has no sprite; it shows as a gap.
+`tileSprites` on `GameController` maps every tile type on the board to its sprite. A hole has none; it shows as a gap.
 
 ### The browser build
 **Build Profiles → Web**, or `unity command build run --target WebGL --output-path Builds/WebGL --confirm true` after switching the platform. The player settings are set for the user test: gzip compression with the decompression fallback on, so the build runs from any static web host without special server headers, and file names made from a hash of their contents, so a browser never mixes files of an old and a new build after an update. `Builds/` is ignored by git.
@@ -639,37 +652,35 @@ The page comes from the project's own template, `Assets/WebGLTemplates/PuzzleUp`
 
 Behaviours visible in the current code that are worth knowing before extending it:
 
-1. **Power-ups do not chain.** A power-up caught in another explosion is simply removed without firing.
-2. **ColorBomb + power-up** destroys only tiles of that power-up's type, since the swapped tile's type is used as the target "colour".
-3. **There is one save.** The design being edited and the studio's state are saved, with no slots.
-4. **A shuffle is not animated.** The board is simply repainted in its new arrangement.
-5. **The bot comparison only appears in the Console.** The designer shows the player model's numbers, but the per-strategy bot table is still an editor menu.
-6. **The look-ahead bot is slow** compared with the others — about 16 seconds per 1,000 games on `Level_01`, against 1 to 3 seconds.
-7. **A tile in flight does not wait for the one ahead of it.** Each view follows its own path at the same time, so during a long diagonal refill two tiles can briefly overlap on screen.
-8. **The crate, strong crate, ice, stone and chain sprites are generated placeholders**, and the board has no background, so a hole is only visible as a missing tile.
-9. **People can only play through Play it yourself.** The swipe `InputSystem` stays disabled otherwise, so it does not compete with a bot.
-10. **Speed is global.** It uses `Time.timeScale`, so anything else that runs on game time speeds up with it.
-11. **The designer's test looks at one level on its own.** It uses a fresh crowd with no frustration, so a level can test well and still lose tired players when it sits late in a hard game. Only running a month shows that.
-12. **Extra moves exist only in the headless model.** Nothing on screen offers or shows a purchase.
-13. **The model's numbers are first guesses until a calibration has been run.** The calibrator needs a real user test, at least three people per level, to mean anything.
-14. **The designer is laid out for a portrait screen.** It is a single 1080 × 1920 column; a wide Game view squeezes it.
-15. **The verdict thresholds are first guesses**, like the rest of the player model's numbers.
-16. **The designer has no automated tests.** Its rating rules do; the screen itself was checked by driving it in the editor.
-17. **Published levels cannot be edited, reordered or removed.** The only way back is to start a new studio.
-18. **The economy's new rules are first guesses too.** Running costs, waiting players and the goal are tuned by feel, not against a target curve.
-19. **Every month's crowd is drawn the same way.** The mix of skill, patience and spending does not shift over time. Returning players are drawn fresh from the same mix, although those who finished a game are in truth more skilled and patient than average.
-20. **Months vary by luck.** With a few hundred players and under one in ten buying, the same level can earn noticeably more or less from one month to the next.
-21. **The player model has not been checked against real people yet.** The user test, the report and the calibrator are the tools for that; spending and quitting stay stated choices, not real behaviour.
-22. **Human play has no automated tests.** The log format and the summary do; the screen was checked by driving it in the editor.
-23. **The sounds are synthesised placeholders**, and there is no music. There is no mute button on screen yet; `GameAudio.Muted` exists for one.
-24. **The backdrop, cells, badge and tick are generated placeholders**, like the crate and ice sprites.
-25. **The look and feel have no automated tests.** They were checked by capturing the effects in the editor.
+1. **There is one save.** The design being edited and the studio's state are saved, with no slots.
+2. **A shuffle is not animated.** The board is simply repainted in its new arrangement.
+3. **The bot comparison only appears in the Console.** The designer shows the player model's numbers, but the per-strategy bot table is still an editor menu.
+4. **The look-ahead bot is slow** compared with the others — about 16 seconds per 1,000 games on `Level_01`, against 1 to 3 seconds.
+5. **A tile in flight does not wait for the one ahead of it.** Each view follows its own path at the same time, so during a long diagonal refill two tiles can briefly overlap on screen.
+6. **The propeller, crate, strong crate, ice, stone and chain sprites are generated placeholders**, and the board has no background, so a hole is only visible as a missing tile.
+7. **People can only play through Play it yourself.** The swipe `InputSystem` stays disabled otherwise, so it does not compete with a bot.
+8. **Speed is global.** It uses `Time.timeScale`, so anything else that runs on game time speeds up with it.
+9. **The designer's test looks at one level on its own.** It uses a fresh crowd with no frustration, so a level can test well and still lose tired players when it sits late in a hard game. Only running a month shows that.
+10. **Extra moves can only be bought in play by a person.** The bots on screen are never offered them; in the headless model the simulated players are.
+11. **The model's numbers are first guesses until a calibration has been run.** The calibrator needs a real user test, at least three people per level, to mean anything.
+12. **The designer is laid out for a portrait screen.** It is a single 1080 × 1920 column; a wide Game view squeezes it.
+13. **The verdict thresholds are first guesses**, like the rest of the player model's numbers.
+14. **The designer has no automated tests.** Its rating rules do; the screen itself was checked by driving it in the editor.
+15. **Published levels cannot be edited, reordered or removed.** The only way back is to start a new studio.
+16. **The economy's new rules are first guesses too.** Running costs, waiting players and the goal are tuned by feel, not against a target curve.
+17. **Every month's crowd is drawn the same way.** The mix of skill, patience and spending does not shift over time. Returning players are drawn fresh from the same mix, although those who finished a game are in truth more skilled and patient than average.
+18. **Months vary by luck.** With a few hundred players and under one in ten buying, the same level can earn noticeably more or less from one month to the next.
+19. **The player model has not been checked against real people yet.** The user test, the report and the calibrator are the tools for that; spending and quitting stay stated choices, not real behaviour.
+20. **Human play has no automated tests.** The log format and the summary do; the screen was checked by driving it in the editor.
+21. **The sounds are synthesised placeholders**, and there is no music. There is no mute button on screen yet; `GameAudio.Muted` exists for one.
+22. **The backdrop, cells, badge and tick are generated placeholders**, like the crate and ice sprites.
+23. **The look and feel have no automated tests.** They were checked by capturing the effects in the editor.
 
 
 ## 13. Extension points
 
 - **New tile colour** — add it inside the `Red..Pink` range of `TileType`, then add it to `availableTileTypes` and `tileSprites` in the Inspector.
-- **New power-up** — add the enum value after the colours, extend `PowerUpSystem` (`IsPowerUp`, `ShapeOf`, `Area`, and `Combine` for its combinations), add a creation rule in `MatchSystem`, and map a sprite.
+- **New power-up** — add the enum value at the end and to `TileTypes.IsPowerUp`, extend `PowerUpSystem` (`ShapeOf`, `Area`, and `Combine` for its combinations), add a creation rule in `MatchSystem` (`Group.PowerUp`), a delay in `BlastTimeline`, an effect and a sound, map a sprite, and raise `RulesVersion`.
 - **New board action** — implement `ICommand`, run it from `GameSimulation`, and report its effect in `CascadeStep` so the view can show it.
 - **New bot** — implement `IBot` (or extend `ScoringBot` and write only `Score`), then add it to `BotStrategy` and `BotFactory`.
 - **New level** — create a `LevelData` asset and assign it to `GameController.level`.

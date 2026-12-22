@@ -27,6 +27,9 @@ namespace Match3Engine.View
         private const float wobbleAngle = 14f;
         private const float chargeDuration = 0.5f;
         private const float chargeScale = 1.35f;
+        private const float hintDuration = 1.1f;
+        private const float hintScale = 0.1f;
+        private const float hintReach = 0.2f;
         private const float breathScale = 0.05f;
         private const float breathSpeed = 3.5f;
 
@@ -47,7 +50,7 @@ namespace Match3Engine.View
         public void UpdateVisuals(TileType type, Sprite sprite)
         {
             StopFeel();
-            breathes = type >= TileType.RocketHorizontal && type <= TileType.ColorBomb;
+            breathes = TileTypes.IsPowerUp(type);
 
             if (type == TileType.None || sprite == null)
             {
@@ -140,6 +143,26 @@ namespace Match3Engine.View
                 transform.localScale = baseScale * Mathf.Lerp(1f, chargeScale, t);
                 transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(t * t * Mathf.PI * 12f) * wobbleAngle);
             }, t => t)));
+        }
+
+        // Part of a move the player is shown: swells twice, and the tile to drag leans the way it should go
+        public void Beckon(Vector2 towards)
+        {
+            StopFeel();
+            StopSlide();
+
+            Vector3 home = new Vector3(targetPosition.x, targetPosition.y, transform.position.z);
+            Vector3 lean = new Vector3(towards.x, towards.y, 0f) * hintReach;
+
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(hintDuration, t => transform.localScale = baseScale * (1f + hintScale * Wave(t)), t => t)));
+            slideRoutine = StartCoroutine(Ease.Tween(hintDuration, t => transform.position = home + lean * Wave(t), t => t));
+        }
+
+        // Up and back down, twice
+        private static float Wave(float t)
+        {
+            float wave = Mathf.Sin(t * Mathf.PI * 2f);
+            return wave * wave;
         }
 
         private IEnumerator PopOutRoutine()

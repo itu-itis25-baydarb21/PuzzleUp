@@ -40,11 +40,19 @@ namespace Match3Engine.Core
         // A lock over a tile. The tile cannot be swapped and does not fall, but it can be part of
         // a match; a match or explosion that includes it breaks the chain and leaves the tile.
         // Used in LevelObstacle; never placed in the grid itself.
-        Chain
+        Chain,
+
+        // A power-up made by four in a square. Breaks the tiles around it and flies off to one more.
+        Propeller
     }
 
     public static class TileTypes
     {
+        public static bool IsPowerUp(TileType type)
+        {
+            return (type >= TileType.RocketHorizontal && type <= TileType.ColorBomb) || type == TileType.Propeller;
+        }
+
         public static bool IsCrate(TileType type)
         {
             return type == TileType.Crate || type == TileType.Crate2 || type == TileType.Crate3;

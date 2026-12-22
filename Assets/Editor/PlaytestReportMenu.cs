@@ -27,7 +27,8 @@ namespace Match3Engine.EditorTools
         {
             List<PlaytestRecord> all = PlaytestLog.ReadAll(PlaytestLog.AttemptsPath);
             List<PlaytestRecord> inTest = PlaytestAnalysis.UserTestOnly(all);
-            List<PlaytestRecord> records = PlaytestAnalysis.CurrentRulesOnly(inTest);
+            List<PlaytestRecord> underTheseRules = PlaytestAnalysis.CurrentRulesOnly(inTest);
+            List<PlaytestRecord> records = PlaytestAnalysis.FirstPlaysOnly(underTheseRules);
             if (records.Count == 0)
             {
                 Debug.LogWarning("Playtest Report: no user test under the current rules yet" + (inTest.Count > 0 ? " (" + inTest.Count + " rows were played under older ones)" : "") + ". Run one with 'User test' in the studio, or import the answers first. Looked in " + PlaytestLog.AttemptsPath);
@@ -45,7 +46,7 @@ namespace Match3Engine.EditorTools
             report.AppendLine("# Playtest report");
             report.AppendLine();
             report.AppendLine("Generated " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm", culture) + " from " + records.Count + " logged rows of the user test. "
-                + (all.Count - inTest.Count) + " rows of levels played outside it are left out, and " + (inTest.Count - records.Count) + " played under older game rules.");
+                + (all.Count - inTest.Count) + " rows of levels played outside it are left out, " + (inTest.Count - underTheseRules.Count) + " played under older game rules, and " + (underTheseRules.Count - records.Count) + " of people playing a level again in the same browser.");
             report.AppendLine("Each person-and-level session counts as one player. The model column is " + settings.populationSize + " simulated players on the same level.");
             report.AppendLine();
             report.AppendLine("**Read with care:** with a handful of people, a difference of one player moves these percentages a lot, which is why each real-player rate carries its 95% confidence interval (Wilson). Buying and quitting were stated choices with no real money involved.");
@@ -135,7 +136,7 @@ namespace Match3Engine.EditorTools
             }
 
             List<CalibrationTarget> targets = new List<CalibrationTarget>();
-            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestAnalysis.CurrentRulesOnly(PlaytestAnalysis.UserTestOnly(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath))), settings.nearMissProgress))
+            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestAnalysis.FirstPlaysOnly(PlaytestAnalysis.CurrentRulesOnly(PlaytestAnalysis.UserTestOnly(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath)))), settings.nearMissProgress))
             {
                 LevelData level = LoadLevel(human.levelKey);
                 if (level == null || human.players < minPlayersToCalibrate) continue;

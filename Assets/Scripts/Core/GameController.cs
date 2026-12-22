@@ -57,9 +57,21 @@ namespace Match3Engine.Core
         public GameAudio sounds;
         public TileSpriteMapping[] tileSprites;
 
+        private HintTimer hints;
+
+        // Whether a move is pointed out after a while without one; for people, not for bots
+        public bool ShowHints
+        {
+            get { return hints.enabled; }
+            set { hints.enabled = value; }
+        }
+
         private void Awake()
         {
             if (sounds == null) sounds = gameObject.AddComponent<GameAudio>();
+
+            hints = gameObject.AddComponent<HintTimer>();
+            hints.Watch(this);
         }
 
         private void Start()

@@ -12,12 +12,13 @@ namespace Match3Engine.Systems
         Column,
         Square,
         Colour,
+        Propeller,        // the four tiles beside it, and one more that it flies to
 
         // Two swapped into each other
         Cross,            // rocket + rocket: the row and the column
         WideCross,        // rocket + TNT: three rows and three columns
         BigSquare,        // TNT + TNT
-        ColourToPowerUps, // colour ball + rocket or TNT: a whole colour turns into that power-up and fires
+        ColourToPowerUps, // colour ball + any other: a whole colour turns into that power-up and fires
         Board             // colour ball + colour ball
     }
 
@@ -33,6 +34,15 @@ namespace Match3Engine.Systems
 
         // Every slot it reaches, its own first
         public List<Vector2Int> slots;
+
+        // Where a propeller lands; null for everything else, and when there was nothing left to fly to
+        public Vector2Int? target;
+
+        // The rocket or TNT a propeller takes along, which goes off where it lands
+        public TileType cargo;
+
+        // For that rocket or TNT: the flight that brought it
+        public Blast carriedBy;
     }
 
     // Decides what my special tiles destroy: on their own, combined, and by setting each other off.
@@ -43,17 +53,24 @@ namespace Match3Engine.Systems
         private const int bigTntRadius = 3;
 
         private BoardModel board;
+
+        // How many of a type the level's goals still need; a propeller flies to what helps most
+        private System.Func<TileType, int> stillNeeded;
+
+        // Slots whose power-up has gone off, or is about to
+        private HashSet<Vector2Int> fired;
+
         private int[] countPerType = new int[System.Enum.GetValues(typeof(TileType)).Length];
 
-        public PowerUpSystem(BoardModel boardModel)
+        public PowerUpSystem(BoardModel boardModel, System.Func<TileType, int> goalNeeds = null)
         {
             board = boardModel;
+            stillNeeded = goalNeeds ?? (type => 0);
         }
 
         public bool IsPowerUp(TileType type)
         {
-            return type == TileType.RocketHorizontal || type == TileType.RocketVertical ||
-                   type == TileType.TNT || type == TileType.ColorBomb;
+            return TileTypes.IsPowerUp(type);
         }
 
         // Fires the power-ups at the two slots of a move that was already made on the board. The same slot
@@ -61,7 +78,7 @@ namespace Match3Engine.Systems
         public MatchResult Explode(Vector2Int a, Vector2Int b)
         {
             MatchResult result = new MatchResult();
-            HashSet<Vector2Int> fired = new HashSet<Vector2Int> { a, b };
+            fired = new HashSet<Vector2Int> { a, b };
 
             TileType typeA = board.GetTile(a.x, a.y);
             TileType typeB = board.GetTile(b.x, b.y);
@@ -70,7 +87,7 @@ namespace Match3Engine.Systems
 
             // On its own, a colour ball takes the colour there is most of; swapped, the colour it met
             if (a == b) Fire(result, a, typeA, ShapeOf(typeA), MostCommonColour(null));
-            else if (powerUpA && powerUpB) Combine(result, a, b, typeA, typeB, fired);
+            else if (powerUpA && powerUpB) Combine(result, a, b, typeA, typeB);
             else if (powerUpA) Fire(result, a, typeA, ShapeOf(typeA), typeB);
             else Fire(result, b, typeB, ShapeOf(typeB), typeA);
 
@@ -92,16 +109,26 @@ namespace Match3Engine.Systems
         }
 
         // Two power-ups swapped into each other make one bigger explosion, where the player dropped the first
-        private void Combine(MatchResult result, Vector2Int a, Vector2Int b, TileType typeA, TileType typeB, HashSet<Vector2Int> fired)
+        private void Combine(MatchResult result, Vector2Int a, Vector2Int b, TileType typeA, TileType typeB)
         {
             bool ballA = typeA == TileType.ColorBomb;
             bool ballB = typeB == TileType.ColorBomb;
             bool tntA = typeA == TileType.TNT;
             bool tntB = typeB == TileType.TNT;
+            bool propellerA = typeA == TileType.Propeller;
+            bool propellerB = typeB == TileType.Propeller;
 
             if (ballA && ballB) Fire(result, b, TileType.ColorBomb, BlastShape.Board, TileType.None);
-            else if (ballA) TurnColourInto(result, a, b, typeB, fired);
-            else if (ballB) TurnColourInto(result, b, a, typeA, fired);
+            else if (ballA) TurnColourInto(result, a, b, typeB);
+            else if (ballB) TurnColourInto(result, b, a, typeA);
+            else if (propellerA && propellerB)
+            {
+                // Two make three: the first clears the tiles around, the others only fly
+                Launch(result, b, TileType.None, true, false);
+                Launch(result, b, TileType.None, false, false);
+                Launch(result, b, TileType.None, false, false);
+            }
+            else if (propellerA || propellerB) Launch(result, b, propellerA ? typeB : typeA, true, false);
             else if (tntA && tntB) Fire(result, b, TileType.TNT, BlastShape.BigSquare, TileType.None);
             else if (tntA || tntB) Fire(result, b, TileType.TNT, BlastShape.WideCross, TileType.None);
             else Fire(result, b, typeB, BlastShape.Cross, TileType.None);
@@ -109,7 +136,7 @@ namespace Match3Engine.Systems
 
         // Every tile of the most common colour becomes the power-up the ball was swapped with, and all of them
         // fire. The board itself is not changed: a turned tile still counts for its colour's goal.
-        private void TurnColourInto(MatchResult result, Vector2Int ball, Vector2Int partner, TileType powerUp, HashSet<Vector2Int> fired)
+        private void TurnColourInto(MatchResult result, Vector2Int ball, Vector2Int partner, TileType powerUp)
         {
             TileType colour = MostCommonColour(null);
             List<Vector2Int> turned = new List<Vector2Int>();
@@ -135,6 +162,9 @@ namespace Match3Engine.Systems
                 return p.x != q.x ? p.x.CompareTo(q.x) : p.y.CompareTo(q.y);
             });
 
+            // All of them are spoken for before the first one goes, so no propeller flies to another
+            fired.UnionWith(turned);
+
             Add(result, new Blast { position = ball, type = TileType.ColorBomb, shape = BlastShape.ColourToPowerUps, slots = onlyHit });
             Fire(result, partner, powerUp, ShapeOf(powerUp), TileType.None, true);
 
@@ -144,16 +174,81 @@ namespace Match3Engine.Systems
 
                 // Rockets point both ways, in a checkerboard rather than at random, so that a bot looking
                 // at the move sees exactly what playing it does
-                if (type != TileType.TNT) type = (slot.x + slot.y) % 2 == 0 ? TileType.RocketHorizontal : TileType.RocketVertical;
+                if (type == TileType.RocketHorizontal || type == TileType.RocketVertical) type = (slot.x + slot.y) % 2 == 0 ? TileType.RocketHorizontal : TileType.RocketVertical;
 
-                fired.Add(slot);
                 Fire(result, slot, type, ShapeOf(type), TileType.None, true);
             }
         }
 
         private void Fire(MatchResult result, Vector2Int position, TileType type, BlastShape shape, TileType colour, bool fromBall = false)
         {
+            if (shape == BlastShape.Propeller)
+            {
+                Launch(result, position, TileType.None, true, fromBall);
+                return;
+            }
+
             Add(result, new Blast { position = position, type = type, shape = shape, slots = Area(position, shape, colour), fromBall = fromBall });
+        }
+
+        // A propeller takes off, breaking the tiles beside it, and lands on one more. With cargo it does not
+        // break that one itself: the rocket or TNT it brings goes off there.
+        private void Launch(MatchResult result, Vector2Int position, TileType cargo, bool breaksNeighbours, bool fromBall)
+        {
+            Blast flight = new Blast { position = position, type = TileType.Propeller, shape = BlastShape.Propeller, cargo = cargo, fromBall = fromBall };
+            flight.slots = breaksNeighbours ? Area(position, BlastShape.Propeller, TileType.None) : new List<Vector2Int> { position };
+            flight.target = ChooseTarget(position, flight.slots, result.matchedTiles);
+
+            if (flight.target.HasValue && cargo == TileType.None) flight.slots.Add(flight.target.Value);
+            Add(result, flight);
+            if (cargo == TileType.None) return;
+
+            // With nowhere to go, the cargo goes off on the spot
+            Vector2Int at = flight.target ?? position;
+            Add(result, new Blast { position = at, type = cargo, shape = ShapeOf(cargo), slots = Area(at, ShapeOf(cargo), TileType.None), carriedBy = flight });
+        }
+
+        // The slot that helps the level's goals most and is not being hit already; of equals the farthest one,
+        // which is the hardest to get at. Never random, so a bot looking at the move sees where it will land.
+        private Vector2Int? ChooseTarget(Vector2Int from, List<Vector2Int> beside, HashSet<Vector2Int> hitAlready)
+        {
+            Vector2Int? best = null;
+            int bestWorth = -1;
+            int bestDistance = -1;
+
+            for (int x = 0; x < board.Width; x++)
+            {
+                for (int y = 0; y < board.Height; y++)
+                {
+                    Vector2Int slot = new Vector2Int(x, y);
+                    TileType type = board.GetTile(x, y);
+
+                    if (type == TileType.None || type == TileType.Hole || IsPowerUp(type)) continue;
+                    if (hitAlready.Contains(slot) || fired.Contains(slot) || beside.Contains(slot)) continue;
+
+                    int worth = Worth(slot, type);
+                    int distance = (slot - from).sqrMagnitude;
+                    if (worth < bestWorth || (worth == bestWorth && distance <= bestDistance)) continue;
+
+                    best = slot;
+                    bestWorth = worth;
+                    bestDistance = distance;
+                }
+            }
+
+            return best;
+        }
+
+        // How much hitting a slot helps: an obstacle the goals need, then a colour they need, then anything in the way
+        private int Worth(Vector2Int slot, TileType type)
+        {
+            // Under a chain only the chain breaks
+            if (board.HasChain(slot.x, slot.y)) return 1;
+
+            bool obstacle = TileTypes.IsObstacle(type);
+            if (stillNeeded(TileTypes.IsCrate(type) ? TileType.Crate : type) > 0) return obstacle ? 3 : 2;
+            if (board.HasIce(slot.x, slot.y) && stillNeeded(TileType.Ice) > 0) return 3;
+            return obstacle ? 1 : 0;
         }
 
         private static void Add(MatchResult result, Blast blast)
@@ -177,11 +272,12 @@ namespace Match3Engine.Systems
                 case TileType.RocketHorizontal: return BlastShape.Row;
                 case TileType.RocketVertical: return BlastShape.Column;
                 case TileType.TNT: return BlastShape.Square;
+                case TileType.Propeller: return BlastShape.Propeller;
                 default: return BlastShape.Colour;
             }
         }
 
-        // Every slot one power-up destroys on its own
+        // Every slot one power-up destroys on its own, where it stands
         public HashSet<Vector2Int> GetExplosionArea(Vector2Int pos, TileType type, TileType swappedColor = TileType.None)
         {
             return new HashSet<Vector2Int>(Area(pos, ShapeOf(type), swappedColor));
@@ -213,6 +309,7 @@ namespace Match3Engine.Systems
                         case BlastShape.Cross: reached = dx == 0 || dy == 0; break;
                         case BlastShape.WideCross: reached = dx <= 1 || dy <= 1; break;
                         case BlastShape.Square: reached = Mathf.Max(dx, dy) <= tntRadius; break;
+                        case BlastShape.Propeller: reached = dx + dy == 1; break;
                         case BlastShape.BigSquare: reached = Mathf.Max(dx, dy) <= bigTntRadius; break;
                         case BlastShape.Colour: reached = colour != TileType.None && type == colour; break;
                         case BlastShape.Board: reached = true; break;

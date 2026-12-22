@@ -84,6 +84,9 @@ namespace Match3Engine.Tests
             PlayerModelSettings settings = MakeSettings(0.5f);
             LevelData level = MakeLevel(11);
 
+            // Few players buy, so it takes many of them before the share that does is more than luck
+            settings.populationSize = 600;
+
             float keen = ModelCalibrator.FitBuyScale(new[] { new CalibrationTarget { level = level, players = 10, offers = 10, purchases = 8 } }, settings);
             float reluctant = ModelCalibrator.FitBuyScale(new[] { new CalibrationTarget { level = level, players = 10, offers = 10, purchases = 1 } }, settings);
 

@@ -68,6 +68,23 @@ namespace Match3Engine.Playtest
             return records.FindAll(record => record.rules == GameSimulation.RulesVersion);
         }
 
+        // Only the first time each level was played in each browser. Someone who opens the test again already
+        // knows the level, and would count as a second person. Rows without a device are all kept.
+        public static List<PlaytestRecord> FirstPlaysOnly(List<PlaytestRecord> records)
+        {
+            Dictionary<string, PlaytestRecord> first = new Dictionary<string, PlaytestRecord>();
+            foreach (PlaytestRecord record in records)
+            {
+                if (string.IsNullOrEmpty(record.device)) continue;
+
+                string key = record.device + "|" + record.levelKey;
+                PlaytestRecord earliest;
+                if (!first.TryGetValue(key, out earliest) || string.CompareOrdinal(record.time, earliest.time) < 0) first[key] = record;
+            }
+
+            return records.FindAll(record => string.IsNullOrEmpty(record.device) || first[record.device + "|" + record.levelKey].session == record.session);
+        }
+
         // The answers given about those attempts
         public static List<SurveyRecord> SurveysOf(List<PlaytestRecord> records, List<SurveyRecord> surveys)
         {

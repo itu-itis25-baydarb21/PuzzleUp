@@ -144,7 +144,7 @@ namespace Match3Engine.Playtest
             playtest.SetTurkish(true);
             introText.text = "Katılımcı " + participant + "\n\n"
                 + order.Count + " kısa bölüm oynayacaksın.\n"
-                + "İki taşın yerini değiştirmek için kaydır. Roket, TNT ve renk topunu çalıştırmak için üstüne dokun.\n"
+                + "İki taşın yerini değiştirmek için kaydır. Roket, TNT, pervane ve renk topunu çalıştırmak için üstüne dokun.\n"
                 + "Hamlelerin bitmeden yukarıda istenenleri topla.\n\n"
                 + "Her bölümden sonra iki kısa soru var. Dürüst cevap ver, düşük puan da işimize yarar.";
             introPanel.SetActive(true);
