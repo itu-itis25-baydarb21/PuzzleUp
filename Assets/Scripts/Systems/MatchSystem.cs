@@ -9,6 +9,18 @@ namespace Match3Engine.Systems
     {
         public HashSet<Vector2Int> matchedTiles = new HashSet<Vector2Int>();
         public Dictionary<Vector2Int, TileType> specialsToCreate = new Dictionary<Vector2Int, TileType>();
+
+        // The power-ups that went off, in order; a match has none
+        public List<Blast> blasts = new List<Blast>();
+
+        // How many separate blasts reached a slot. A strong crate loses a layer for each.
+        public Dictionary<Vector2Int, int> hits = new Dictionary<Vector2Int, int>();
+
+        public int HitsOn(Vector2Int slot)
+        {
+            int count;
+            return hits.TryGetValue(slot, out count) ? count : 1;
+        }
     }
 
     public class MatchSystem

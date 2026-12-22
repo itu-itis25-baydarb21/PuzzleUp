@@ -10,6 +10,11 @@ namespace Match3Engine.Simulation
     // so bots can play thousands of games, and the same seed always plays out the same way.
     public class GameSimulation
     {
+        // Goes up whenever the same moves would play out differently, so that what real people did under
+        // one set of rules is never compared with bots playing under another. 1: power-ups did not combine
+        // or set each other off. 2: they do.
+        public const int RulesVersion = 2;
+
         public BoardModel Board { get; private set; }
         public LevelProgress Progress { get; private set; }
 
@@ -24,9 +29,6 @@ namespace Match3Engine.Simulation
 
         // Scratch space for PreviewMove, one counter per tile type
         private int[] destroyedPerType = new int[System.Enum.GetValues(typeof(TileType)).Length];
-
-        // The power-ups that fired in the last FindDestruction
-        private List<PlacedTile> lastActivated = new List<PlacedTile>();
 
         private const int maxShuffleAttempts = 50;
         private static readonly Vector2Int noSwap = new Vector2Int(-1, -1);
@@ -130,9 +132,14 @@ namespace Match3Engine.Simulation
             {
                 TileType type = Board.GetTile(pos.x, pos.y);
 
-                // A strong crate only gets weaker, and a chained tile only loses its chain,
-                // so neither does anything for a goal yet
-                if (type == TileType.Crate2 || type == TileType.Crate3 || Board.HasChain(pos.x, pos.y)) continue;
+                // A strong crate that only gets weaker, and a chained tile that only loses its chain,
+                // do nothing for a goal yet
+                if (Board.HasChain(pos.x, pos.y)) continue;
+                if (TileTypes.IsCrate(type))
+                {
+                    if (AfterHits(type, toDestroy.HitsOn(pos)) != TileType.None) continue;
+                    type = TileType.Crate;
+                }
 
                 destroyedPerType[(int)type]++;
                 if (Board.HasIce(pos.x, pos.y)) destroyedPerType[(int)TileType.Ice]++;
@@ -156,48 +163,20 @@ namespace Match3Engine.Simulation
         }
 
         // What gets destroyed first once the two tiles have been swapped on the board
-        // Also fills lastActivated with the power-ups that fire
         private MatchResult FindDestruction(Vector2Int posA, Vector2Int posB)
         {
-            lastActivated.Clear();
-
-            TileType typeAtA = Board.GetTile(posA.x, posA.y);
-            TileType typeAtB = Board.GetTile(posB.x, posB.y);
-
-            bool isPowerUpA = powerUpSystem.IsPowerUp(typeAtA);
-            bool isPowerUpB = powerUpSystem.IsPowerUp(typeAtB);
-
-            // A tap: the power-up fires on its own. A colour ball with nothing swapped into it
-            // takes the colour there is most of.
-            if (posA == posB && isPowerUpA)
-            {
-                MatchResult tapped = new MatchResult();
-                TileType target = typeAtA == TileType.ColorBomb ? MostCommonColour() : TileType.None;
-                tapped.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, target));
-                lastActivated.Add(new PlacedTile(posA, typeAtA));
-                return tapped;
-            }
-
-            if (isPowerUpA || isPowerUpB)
-            {
-                MatchResult explosion = new MatchResult();
-
-                if (isPowerUpA)
-                {
-                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posA, typeAtA, typeAtB));
-                    lastActivated.Add(new PlacedTile(posA, typeAtA));
-                }
-                if (isPowerUpB)
-                {
-                    explosion.matchedTiles.UnionWith(powerUpSystem.GetExplosionArea(posB, typeAtB, typeAtA));
-                    lastActivated.Add(new PlacedTile(posB, typeAtB));
-                }
-
-                return explosion;
-            }
+            if (powerUpSystem.IsPowerUp(Board.GetTile(posA.x, posA.y)) || powerUpSystem.IsPowerUp(Board.GetTile(posB.x, posB.y)))
+                return powerUpSystem.Explode(posA, posB);
 
             // Passing the swap coordinates so specials spawn where the player touched
             return matchSystem.FindMatches(posA, posB);
+        }
+
+        // What is left of a crate after every blast that reached it: None when it is gone
+        private static TileType AfterHits(TileType crate, int hits)
+        {
+            for (int i = 0; i < hits; i++) crate = TileTypes.Weakened(crate);
+            return crate;
         }
 
         public bool IsValidMove(Vector2Int a, Vector2Int b)
@@ -205,28 +184,10 @@ namespace Match3Engine.Simulation
             return Progress.State == LevelState.Playing && moveFinder.IsValidMove(a, b);
         }
 
-        // The base colour with the most tiles on the board; the lowest one wins a tie
+        // The colour a tapped colour ball takes
         public TileType MostCommonColour()
         {
-            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
-
-            for (int x = 0; x < Board.Width; x++)
-                for (int y = 0; y < Board.Height; y++)
-                    destroyedPerType[(int)Board.GetTile(x, y)]++;
-
-            TileType best = TileType.None;
-            int bestCount = 0;
-            for (TileType colour = TileType.Red; colour <= TileType.Pink; colour++)
-            {
-                if (destroyedPerType[(int)colour] > bestCount)
-                {
-                    best = colour;
-                    bestCount = destroyedPerType[(int)colour];
-                }
-            }
-
-            System.Array.Clear(destroyedPerType, 0, destroyedPerType.Length);
-            return best;
+            return powerUpSystem.MostCommonColour(null);
         }
 
         public List<Move> GetValidMoves()
@@ -248,7 +209,6 @@ namespace Match3Engine.Simulation
             Run(new SwapCommand(Board, posA, posB));
 
             MatchResult toDestroy = FindDestruction(posA, posB);
-            List<PlacedTile> fired = new List<PlacedTile>(lastActivated);
 
             // Keep resolving until a full pass finds nothing left to match
             while (toDestroy.matchedTiles.Count > 0)
@@ -256,9 +216,6 @@ namespace Match3Engine.Simulation
                 turn.steps.Add(ResolveStep(toDestroy));
                 toDestroy = matchSystem.FindMatches(noSwap, noSwap);
             }
-
-            // The view shows the power-ups' own effects at the start of the first step
-            if (turn.steps.Count > 0) turn.steps[0].activated.AddRange(fired);
 
             Progress.Evaluate();
 
@@ -286,9 +243,10 @@ namespace Match3Engine.Simulation
         private CascadeStep ResolveStep(MatchResult result)
         {
             CascadeStep step = new CascadeStep();
+            step.activated.AddRange(result.blasts);
 
             // Recording what is about to be destroyed, before the types are wiped
-            List<Vector2Int> hitCrates = new List<Vector2Int>();
+            List<PlacedTile> hitCrates = new List<PlacedTile>();
             List<Vector2Int> hitChains = new List<Vector2Int>();
             foreach (Vector2Int pos in result.matchedTiles)
             {
@@ -301,11 +259,16 @@ namespace Match3Engine.Simulation
                     continue;
                 }
 
-                // A strong crate survives the hit as a weaker crate
-                if (type == TileType.Crate2 || type == TileType.Crate3)
+                if (TileTypes.IsCrate(type))
                 {
-                    hitCrates.Add(pos);
-                    continue;
+                    // A strong crate survives as a weaker one, unless enough blasts reached it at once
+                    TileType left = AfterHits(type, result.HitsOn(pos));
+                    if (left != TileType.None)
+                    {
+                        hitCrates.Add(new PlacedTile(pos, left));
+                        continue;
+                    }
+                    type = TileType.Crate;
                 }
 
                 step.destroyed.Add(new PlacedTile(pos, type));
@@ -320,7 +283,7 @@ namespace Match3Engine.Simulation
                 }
             }
 
-            foreach (Vector2Int pos in hitCrates) result.matchedTiles.Remove(pos);
+            foreach (PlacedTile crate in hitCrates) result.matchedTiles.Remove(crate.position);
             foreach (Vector2Int pos in hitChains) result.matchedTiles.Remove(pos);
 
             foreach (var special in result.specialsToCreate)
@@ -330,11 +293,10 @@ namespace Match3Engine.Simulation
 
             Run(new DestroyCommand(Board, result));
 
-            foreach (Vector2Int pos in hitCrates)
+            foreach (PlacedTile crate in hitCrates)
             {
-                TileType weaker = TileTypes.Weakened(Board.GetTile(pos.x, pos.y));
-                Board.SetTile(pos.x, pos.y, weaker);
-                step.damaged.Add(new PlacedTile(pos, weaker));
+                Board.SetTile(crate.position.x, crate.position.y, crate.type);
+                step.damaged.Add(crate);
             }
 
             foreach (Vector2Int pos in hitChains)

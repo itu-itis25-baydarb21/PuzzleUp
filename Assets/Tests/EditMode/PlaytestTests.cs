@@ -125,5 +125,27 @@ namespace Match3Engine.Tests
             Assert.That(summaries[1].levelKey, Is.EqualTo("hard"));
             Assert.That(summaries[1].GiveUpRate, Is.EqualTo(1f));
         }
+
+        [Test]
+        public void OldRows_CountAsPlayedUnderTheFirstRules_AndAreKeptApart()
+        {
+            PlaytestRecord old = PlaytestLog.FromCsv("2026-12-21T23:31:51,P2545-b1a7-1,lvl,8x8,1,won,3,9,1,0,0,40");
+            PlaytestRecord now = PlaytestLog.FromCsv(PlaytestLog.ToCsv(new PlaytestRecord { time = "t", session = "P17-aaaa-1", levelKey = "lvl", outcome = "won" }));
+
+            Assert.That(old.rules, Is.EqualTo(1));
+            Assert.That(now.rules, Is.EqualTo(Match3Engine.Simulation.GameSimulation.RulesVersion));
+
+            List<PlaytestRecord> kept = PlaytestAnalysis.CurrentRulesOnly(new List<PlaytestRecord> { old, now });
+            Assert.That(kept, Is.EqualTo(new List<PlaytestRecord> { now }));
+
+            // Their survey answers go with them
+            List<SurveyRecord> surveys = PlaytestAnalysis.SurveysOf(kept, new List<SurveyRecord>
+            {
+                new SurveyRecord { session = "P2545-b1a7-1" },
+                new SurveyRecord { session = "P17-aaaa-1" }
+            });
+            Assert.That(surveys, Has.Count.EqualTo(1));
+            Assert.That(surveys[0].session, Is.EqualTo("P17-aaaa-1"));
+        }
     }
 }

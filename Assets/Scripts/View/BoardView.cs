@@ -122,7 +122,7 @@ namespace Match3Engine.View
             return go;
         }
 
-        // Stretches the backdrop over the camera's whole view
+        // Fills the camera's whole view with the backdrop, cropping what sticks out rather than stretching it
         private void FitBackground(Camera cam)
         {
             if (backgroundSprite == null) return;
@@ -143,7 +143,8 @@ namespace Match3Engine.View
             Vector3 spriteSize = backgroundSprite.bounds.size;
 
             // A little bigger than the view, so a camera shake never shows an edge
-            background.transform.localScale = new Vector3(width * 1.1f / spriteSize.x, height * 1.1f / spriteSize.y, 1f);
+            float cover = Mathf.Max(width / spriteSize.x, height / spriteSize.y) * 1.1f;
+            background.transform.localScale = new Vector3(cover, cover, 1f);
         }
 
         // Points my existing tiles at a different data grid of the same size, for a restarted level
@@ -258,6 +259,12 @@ namespace Match3Engine.View
             foreach (PlacedTile powerUp in powerUps) tileViews[powerUp.position.x, powerUp.position.y].PopIn();
         }
 
+        // A colour ball gathering itself up before it goes
+        public void Charge(Vector2Int slot)
+        {
+            tileViews[slot.x, slot.y].Charge();
+        }
+
         // A strong crate that took a hit shows its weaker self and shakes
         public void HitCrates(List<PlacedTile> crates, System.Func<TileType, Sprite> getSpriteFunc)
         {
@@ -341,11 +348,13 @@ namespace Match3Engine.View
 
             mainCam.transform.position = new Vector3(centerX, centerY, -10f);
 
-            float padding = 2f; 
+            // In slots, for both sides together. On a phone the width decides, so the board nearly fills it.
+            const float sidePadding = 0.7f;
+            const float topPadding = 2f;
             float screenAspect = (float)Screen.width / Screen.height;
 
-            float requiredSizeX = (width + padding) / (2f * screenAspect);
-            float requiredSizeY = (height + padding) / 2f;
+            float requiredSizeX = (width + sidePadding) / (2f * screenAspect);
+            float requiredSizeY = (height + topPadding) / 2f;
 
             mainCam.orthographicSize = Mathf.Max(requiredSizeX, requiredSizeY);
             FitBackground(mainCam);

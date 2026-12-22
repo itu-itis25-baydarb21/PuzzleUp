@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Match3Engine.Simulation;
 
 namespace Match3Engine.Playtest
 {
@@ -58,6 +59,21 @@ namespace Match3Engine.Playtest
         public static List<PlaytestRecord> UserTestOnly(List<PlaytestRecord> records)
         {
             return records.FindAll(record => Regex.IsMatch(record.session ?? "", @"^P\d+-"));
+        }
+
+        // Only the attempts played under today's rules. The bots always play by those, and the same level is
+        // easier or harder under others.
+        public static List<PlaytestRecord> CurrentRulesOnly(List<PlaytestRecord> records)
+        {
+            return records.FindAll(record => record.rules == GameSimulation.RulesVersion);
+        }
+
+        // The answers given about those attempts
+        public static List<SurveyRecord> SurveysOf(List<PlaytestRecord> records, List<SurveyRecord> surveys)
+        {
+            HashSet<string> sessions = new HashSet<string>();
+            foreach (PlaytestRecord record in records) sessions.Add(record.session);
+            return surveys.FindAll(survey => sessions.Contains(survey.session));
         }
 
         // Groups survey answers by level

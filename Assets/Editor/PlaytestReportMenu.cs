@@ -26,10 +26,11 @@ namespace Match3Engine.EditorTools
         private static void WriteReport()
         {
             List<PlaytestRecord> all = PlaytestLog.ReadAll(PlaytestLog.AttemptsPath);
-            List<PlaytestRecord> records = PlaytestAnalysis.UserTestOnly(all);
+            List<PlaytestRecord> inTest = PlaytestAnalysis.UserTestOnly(all);
+            List<PlaytestRecord> records = PlaytestAnalysis.CurrentRulesOnly(inTest);
             if (records.Count == 0)
             {
-                Debug.LogWarning("Playtest Report: no user test yet. Run one with 'User test' in the studio, or import the answers first. Looked in " + PlaytestLog.AttemptsPath);
+                Debug.LogWarning("Playtest Report: no user test under the current rules yet" + (inTest.Count > 0 ? " (" + inTest.Count + " rows were played under older ones)" : "") + ". Run one with 'User test' in the studio, or import the answers first. Looked in " + PlaytestLog.AttemptsPath);
                 return;
             }
 
@@ -38,13 +39,13 @@ namespace Match3Engine.EditorTools
             if (usingDefaults) settings = ScriptableObject.CreateInstance<PlayerModelSettings>();
 
             List<HumanSummary> summaries = PlaytestAnalysis.Summarize(records, settings.nearMissProgress);
-            List<SurveySummary> surveys = PlaytestAnalysis.SummarizeSurveys(PlaytestLog.ReadSurveys(PlaytestLog.SurveyPath));
+            List<SurveySummary> surveys = PlaytestAnalysis.SummarizeSurveys(PlaytestAnalysis.SurveysOf(records, PlaytestLog.ReadSurveys(PlaytestLog.SurveyPath)));
 
             StringBuilder report = new StringBuilder();
             report.AppendLine("# Playtest report");
             report.AppendLine();
             report.AppendLine("Generated " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm", culture) + " from " + records.Count + " logged rows of the user test. "
-                + (all.Count - records.Count) + " rows of levels played outside it are left out.");
+                + (all.Count - inTest.Count) + " rows of levels played outside it are left out, and " + (inTest.Count - records.Count) + " played under older game rules.");
             report.AppendLine("Each person-and-level session counts as one player. The model column is " + settings.populationSize + " simulated players on the same level.");
             report.AppendLine();
             report.AppendLine("**Read with care:** with a handful of people, a difference of one player moves these percentages a lot, which is why each real-player rate carries its 95% confidence interval (Wilson). Buying and quitting were stated choices with no real money involved.");
@@ -134,7 +135,7 @@ namespace Match3Engine.EditorTools
             }
 
             List<CalibrationTarget> targets = new List<CalibrationTarget>();
-            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestAnalysis.UserTestOnly(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath)), settings.nearMissProgress))
+            foreach (HumanSummary human in PlaytestAnalysis.Summarize(PlaytestAnalysis.CurrentRulesOnly(PlaytestAnalysis.UserTestOnly(PlaytestLog.ReadAll(PlaytestLog.AttemptsPath))), settings.nearMissProgress))
             {
                 LevelData level = LoadLevel(human.levelKey);
                 if (level == null || human.players < minPlayersToCalibrate) continue;

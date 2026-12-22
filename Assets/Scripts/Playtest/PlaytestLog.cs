@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using Match3Engine.Simulation;
 
 namespace Match3Engine.Playtest
 {
@@ -31,6 +32,9 @@ namespace Match3Engine.Playtest
         public bool bought;
 
         public float seconds;
+
+        // The game rules it was played under (GameSimulation.RulesVersion)
+        public int rules = GameSimulation.RulesVersion;
     }
 
     // A participant's answers after one level of a playtest session
@@ -62,7 +66,7 @@ namespace Match3Engine.Playtest
     // so the same level can be given to the simulated players later.
     public static class PlaytestLog
     {
-        public const string Header = "time,session,level_key,level,attempt,outcome,moves_left,moves_used,goal_progress,offered,bought,seconds";
+        public const string Header = "time,session,level_key,level,attempt,outcome,moves_left,moves_used,goal_progress,offered,bought,seconds,rules";
 
         private static readonly CultureInfo culture = CultureInfo.InvariantCulture;
 
@@ -194,7 +198,8 @@ namespace Match3Engine.Playtest
                 record.goalProgress.ToString("0.###", culture),
                 record.offered ? "1" : "0",
                 record.bought ? "1" : "0",
-                record.seconds.ToString("0.#", culture)
+                record.seconds.ToString("0.#", culture),
+                record.rules.ToString(culture)
             });
         }
 
@@ -216,6 +221,8 @@ namespace Match3Engine.Playtest
             record.offered = parts[9] == "1";
             record.bought = parts[10] == "1";
             float.TryParse(parts[11], NumberStyles.Float, culture, out record.seconds);
+            // Rows from before the rules were noted down end here; all of them were played under the first ones
+            if (parts.Length < 13 || !int.TryParse(parts[12], NumberStyles.Integer, culture, out record.rules)) record.rules = 1;
             return record;
         }
 

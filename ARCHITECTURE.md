@@ -8,7 +8,7 @@ A match-3 studio game built in Unity: the player runs a studio, designs levels, 
 | Render pipeline | Built-in, 2D feature set |
 | Input | A bot plays the board. UI buttons use the new Input System (`com.unity.inputsystem` 1.18.0) through `InputSystemUIInputModule` |
 | Assemblies | `Match3Engine` (all game code, `Assets/Scripts`), `Match3Engine.Editor` (`Assets/Editor`) and `Match3Engine.Tests.EditMode` (`Assets/Tests/EditMode`) |
-| Tests | 111 edit-mode tests that run whole games with no scene |
+| Tests | 128 edit-mode tests that run whole games with no scene |
 | Scene | `Assets/Scenes/SampleScene.unity` (the only scene in the build) |
 
 ## 1. Project layout
@@ -38,7 +38,7 @@ Assets/
 │   │   ├── GravitySystem.cs      Refill: straight falls, new tiles from the top, diagonal slides
 │   │   ├── SpawnSystem.cs        Seeded new tiles and the match-free starting fill
 │   │   ├── MoveFinder.cs         Which swaps are valid
-│   │   ├── PowerUpSystem.cs      Explosion area calculation
+│   │   ├── PowerUpSystem.cs      Explosions: areas, combinations, chain reactions
 │   │   └── InputSystem.cs        MonoBehaviour: swipe → swap request (disabled in the scene)
 │   ├── Simulation/               A whole game with no visuals (pure C#)
 │   │   ├── GameSimulation.cs     Resolves a full move instantly; owns board, progress, systems
@@ -156,7 +156,7 @@ One enum covers both tile families, and their order matters:
 
 Ice and chains live on their own layers: `BoardModel.HasIce` / `SetIce` and `HasChain` / `SetChain`, placed from a `LevelObstacle` of type `Ice` or `Chain`. A chain hit is reported in `CascadeStep.chainsBroken`, and the tile is left out of `destroyed`. A strong crate that is hit is reported in `CascadeStep.damaged` (with the weaker type it became) rather than `destroyed`; broken ice is reported in `CascadeStep.iceBroken`. `PreviewMove` counts the ice under a match as goal progress, so bots go after it, and does not count a strong crate's hit.
 
-Where each rule lives: `MoveFinder.CanBeSwapped`, `MatchSystem.AddAdjacentCrates`, the hole skip in `GravitySystem.ApplyGravity`, the hole filter at the end of `PowerUpSystem.GetExplosionArea`, `GameSimulation.ResolveStep` for crate damage and ice, and `SpawnSystem.FillWithoutMatches` and `GameSimulation.Shuffle`, which both leave crates and holes where they are.
+Where each rule lives: `MoveFinder.CanBeSwapped`, `MatchSystem.AddAdjacentCrates`, the hole skip in `GravitySystem.ApplyGravity`, the hole check in `PowerUpSystem.Area`, `GameSimulation.ResolveStep` for crate damage and ice, and `SpawnSystem.FillWithoutMatches` and `GameSimulation.Shuffle`, which both leave crates and holes where they are.
 
 ### `BoardModel`
 A `TileType[width, height]` grid with bounds-safe accessors. `GetTile` returns `None` for out-of-range coordinates and `SetTile` silently ignores them, so systems can probe neighbours without their own bounds checks.
@@ -194,7 +194,7 @@ flowchart TD
     B -- no --> X["return TurnResult { valid = false }<br/>nothing changed"]
     B -- yes --> C["spend a move, SwapCommand"]
     C --> D{Either tile a power-up?}
-    D -- yes --> E[PowerUpSystem.GetExplosionArea]
+    D -- yes --> E[PowerUpSystem.Explode]
     D -- no --> F["MatchSystem.FindMatches(a, b)"]
     E --> L
     F --> L
@@ -214,7 +214,7 @@ flowchart TD
 
 The swap positions are only passed to `FindMatches` on the first pass; later passes use `(-1, -1)` so that power-ups created by chain reactions are placed by shape rather than by player touch.
 
-A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Each step lists `activated` (power-ups that fired), `destroyed` (position and the type it had), `specials` (power-ups created), `damaged` (strong crates hit), `iceBroken`, `chainsBroken`, and `refill`: every fall, diagonal slide and new tile in the order they happened.
+A `TurnResult` holds `valid`, `shuffled`, and one `CascadeStep` per cascade. Each step lists `activated` (every blast, in order), `destroyed` (position and the type it had), `specials` (power-ups created), `damaged` (strong crates hit), `iceBroken`, `chainsBroken`, and `refill`: every fall, diagonal slide and new tile in the order they happened.
 
 **Starting board.** `SpawnSystem.FillWithoutMatches` never places a third tile in a row, and the fill is repeated until `MoveFinder` finds at least one move.
 
@@ -280,16 +280,30 @@ Steps:
 Power-up tiles are never part of a match (`IsBaseColor` filters them out).
 
 ### `PowerUpSystem`
-`IsPowerUp(type)` and `GetExplosionArea(pos, type, swappedColor)`, which returns the set of cells to destroy:
+`Explode(a, b)` fires the power-ups of a move and returns a `MatchResult`, so the regular `DestroyCommand` can be reused. On its own, each one destroys:
 
 | Power-up | Area |
 |---|---|
 | `RocketHorizontal` | Entire row |
 | `RocketVertical` | Entire column |
 | `TNT` | 3×3 around the tile, clamped to the board |
-| `ColorBomb` | Every tile of the type it was swapped with |
+| `ColorBomb` | Every tile of the colour it was swapped with; tapped or set off by another, the colour there is most of |
 
-Power-ups are activated **only by swapping them**. `GameController` unions the areas of both swapped tiles and wraps them in a `MatchResult` so the regular `DestroyCommand` can be reused.
+Two swapped into each other make one bigger explosion, as in Royal Match, centred where the player dropped the first:
+
+| Combination | What it does |
+|---|---|
+| Rocket + rocket | The row and the column, whichever way the two pointed |
+| Rocket + TNT | Three rows and three columns |
+| TNT + TNT | 7×7 |
+| Colour ball + rocket or TNT | Every tile of the most common colour becomes that power-up and fires. Rockets alternate between rows and columns in a checkerboard, not at random, so that `PreviewMove` shows a bot exactly what will happen |
+| Colour ball + colour ball | The whole board |
+
+**Chain reactions.** Any power-up an explosion reaches goes off too, and so on until none is left. One held by a chain only loses its chain.
+
+Every explosion is a `Blast` (where, what, its shape and its slots), listed in the order they happen in `MatchResult.blasts` and then `CascadeStep.activated`. `MatchResult.hits` counts how many blasts reached each slot: a strong crate loses one layer per blast. A tile turned by a colour ball still counts for its own colour's goal.
+
+**`GameSimulation.RulesVersion`** goes up whenever the same moves would play out differently; combinations and chain reactions made it 2. It is written with every playtest attempt (see `CurrentRulesOnly`).
 
 ### `GravitySystem`
 `Refill(spawner)` refills the board the way Candy Crush does, repeating until nothing more can happen:
@@ -464,7 +478,7 @@ A reusable minus / value / plus control with `min`, `max` and `step`. `Changed` 
 ### Playing it yourself
 **Play it yourself** puts the level on the board for a person, using the swipe `InputSystem`, so the player model's assumptions can be checked against real people. `HumanPlaytest` handles the session:
 
-- **Every attempt is logged** to `Playtest/attempts.csv` in `Application.persistentDataPath`: session, level, attempt number, won or lost, moves left and used, goal progress, whether extra moves were offered and bought, and time taken. The level itself is saved next to it as `level_<key>.json`, where the key is a hash of its JSON.
+- **Every attempt is logged** to `Playtest/attempts.csv` in `Application.persistentDataPath`: session, level, attempt number, won or lost, moves left and used, goal progress, whether extra moves were offered and bought, time taken, and the version of the game rules. The level itself is saved next to it as `level_<key>.json`, where the key is a hash of its JSON.
 - **A near miss** (the same threshold as the player model, 85% of the goal) shows "So close! Buy 5 more moves for $1?". Buying adds the moves through `GameController.AddMoves` and play continues. No money changes hands; it records the stated choice.
 - **After a loss** the person can press Play Again or **I'd stop playing here**, which logs a `gave_up` row and returns to the designer.
 - One session (one press of the button) counts as one player. A new person should start a new session.
@@ -483,7 +497,7 @@ The attempts go to the usual log, under a session named after the participant an
 
 **For people who play in a browser** (WebGL build), the log lives in the browser's own storage, out of reach. **Save my answers** on the thank-you page downloads all of it (attempts, survey and the levels) as one text file, through `Plugins/WebGL/PlaytestDownload.jslib`, for the participant to send back. On a desktop it writes the same file into the data folder. **Puzzle Up → Import Participant Files...** merges a folder of those files into this computer's log, skipping rows it already has, so the report and the calibration include everyone.
 
-**Puzzle Up → Playtest Report** (editor menu) takes the attempts made inside a user test (`PlaytestAnalysis.UserTestOnly`; levels played from the designer are left out, because someone who practised a level first would count as two people), groups them by level and session, runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's averages are given for each level. The calibration uses the same rows. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
+**Puzzle Up → Playtest Report** (editor menu) takes the attempts made inside a user test (`PlaytestAnalysis.UserTestOnly`; levels played from the designer are left out, because someone who practised a level first would count as two people), and played under today's rules (`CurrentRulesOnly`; the bots always play by those, and rows from before the rules were noted count as version 1), groups them by level and session, runs the player model on the same saved level, and writes a side-by-side table to `Playtests/PlaytestReport.md` in the project, with a copy of the CSVs. Each real-player rate carries its 95% interval, and the survey's averages are given for each level. The calibration uses the same rows. With at least three players, some but not all passing first try, it also reports the bot skill whose first-try pass rate matches the people's. **Puzzle Up → Open Playtest Data Folder** shows the raw log.
 
 ## 9. Studio
 
@@ -553,14 +567,21 @@ Modelled on Royal Match and Candy Crush. All timings are constants or Inspector 
 | Landing after a fall | Squashes wider and shorter, springs back in 0.14 s |
 | New power-up | Grows in from nothing with a slight overshoot, 0.28 s |
 | Strong crate hit | Shows its weaker sprite and wobbles, 0.22 s |
-| Rocket | A beam with a white core shoots along its row or column; small camera shake |
-| TNT | An expanding ring over its 3×3 area; strongest shake |
-| Colour ball | A ring, and a beam to every tile it clears |
+| Rocket | Two rockets fly out along its row or column, and each tile pops as they pass it; a light beam and a small camera shake |
+| TNT | A fireball and a shock wave; tiles pop from the middle outwards; strongest shake |
+| Colour ball | It swells and shakes while it reaches out to its tiles one by one, and goes last |
+| Colour ball + rocket or TNT | The tiles turn one by one, nearest first, then fire in the same order |
+| Two colour balls | Rings sweep over the whole board |
+| Power-up waiting | Breathes slowly, so it stands out |
+| Button pressed | Gives a little under the finger and springs back (`PressScale`) |
 | Win | Confetti in every tile colour, and the result banner pops in |
 | Goal count drops | The goal icon punches up in size; a finished goal shows a green tick |
 | 3 moves or fewer | The moves number turns red and pulses |
 
-The board sits on a sky-gradient backdrop (a sprite parented to the camera and fitted to its view). Every slot that is part of the board gets a checkerboard cell over a darker, slightly larger frame piece, so together they form a frame that follows the board's shape; holes get neither. Tiles are drawn at 0.88 of a slot so the cell shows around them.
+The board sits on a sky backdrop with clouds and hills (a sprite parented to the camera; it covers the view and is cropped, not stretched). Buttons and panels use the three white nine-slice sprites in `Sprites/UI` (`Button`, `Panel`, `Rounded`), tinted per image: gold for the main choice, white for the other, blue panels. Every slot that is part of the board gets a checkerboard cell over a darker, slightly larger frame piece, so together they form a frame that follows the board's shape; holes get neither. Tiles are drawn at 0.88 of a slot so the cell shows around them.
+
+### `BlastTimeline`
+The simulation settles an explosion at once; `BlastTimeline` works out when each part of it shows. It gives every blast a start, and every slot the moment it is first reached (0.035 s per slot for a rocket), so a power-up in a chain goes off when the blast gets to it. `GameController.PlayBlastsRoutine` plays those moments in order. It is plain C#, so a test checks that everything destroyed has its moment.
 
 ### `BoardEffects`
 One `ParticleSystem` (always running, fed only by `Emit`) and a small pool of sprite renderers for beams and rings, all made at start-up from a generated soft-circle sprite, so nothing is instantiated per event. Colours per tile type are set in the Inspector. `Shake` moves the camera and returns it to where it was; `GameController.StartLevel` calls `ResetCamera` before re-centring.
@@ -648,7 +669,7 @@ Behaviours visible in the current code that are worth knowing before extending i
 ## 13. Extension points
 
 - **New tile colour** — add it inside the `Red..Pink` range of `TileType`, then add it to `availableTileTypes` and `tileSprites` in the Inspector.
-- **New power-up** — add the enum value after the colours, extend `PowerUpSystem.IsPowerUp` / `GetExplosionArea`, add a creation rule in `MatchSystem`, and map a sprite.
+- **New power-up** — add the enum value after the colours, extend `PowerUpSystem` (`IsPowerUp`, `ShapeOf`, `Area`, and `Combine` for its combinations), add a creation rule in `MatchSystem`, and map a sprite.
 - **New board action** — implement `ICommand`, run it from `GameSimulation`, and report its effect in `CascadeStep` so the view can show it.
 - **New bot** — implement `IBot` (or extend `ScoringBot` and write only `Score`), then add it to `BotStrategy` and `BotFactory`.
 - **New level** — create a `LevelData` asset and assign it to `GameController.level`.
