@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using Match3Engine.Core;
+using Match3Engine.Systems;
 
 namespace Match3Engine.View
 {
@@ -29,6 +30,7 @@ namespace Match3Engine.View
         [SerializeField] private float beamDuration = 0.35f;
         [SerializeField] private float beamWidth = 0.95f;
         [SerializeField] private float ringDuration = 0.4f;
+        [SerializeField] private Color fireColor = new Color(1f, 0.6f, 0.15f);
 
         [Header("Shake")]
         [SerializeField] private float rocketShake = 0.08f;
@@ -36,11 +38,15 @@ namespace Match3Engine.View
         [SerializeField] private float colorBombShake = 0.14f;
         [SerializeField] private float shakeDuration = 0.25f;
 
+        // Degrees per second
+        private const float propellerSpin = 1080f;
+
         // Drawn above the tiles, which use order 0
         private const int sortingOrder = 10;
 
         private ParticleSystem particles;
         private Sprite softSprite;
+        private Sprite ringSprite;
         private Material spriteMaterial;
         private readonly List<SpriteRenderer> flashPool = new List<SpriteRenderer>();
 
@@ -51,7 +57,8 @@ namespace Match3Engine.View
         private void Awake()
         {
             spriteMaterial = new Material(Shader.Find("Sprites/Default"));
-            softSprite = CreateSoftSprite();
+            softSprite = CreateSprite(64, distance => Mathf.Pow(Mathf.Clamp01(1f - distance), 2f));
+            ringSprite = CreateSprite(128, distance => Mathf.Pow(Mathf.Clamp01(1f - Mathf.Abs(distance - 0.85f) / 0.15f), 1.5f));
             particles = CreateParticleSystem();
         }
 
@@ -67,37 +74,173 @@ namespace Match3Engine.View
             particles.Emit(emit, big ? particlesPerPowerUp : particlesPerTile);
         }
 
-        // A power-up going off where it stands
-        public void PowerUp(Vector2Int position, TileType type, int boardWidth, int boardHeight, List<Vector2> targets)
+        // A power-up going off where it stands, drawn after what it really covers
+        public void Explode(Blast blast, int boardWidth, int boardHeight, System.Func<TileType, Sprite> spriteFor)
         {
-            Vector2 at = position;
-            Color color = ColorFor(type);
+            Vector2 at = blast.position;
+            Color color = ColorFor(blast.type);
 
-            switch (type)
+            switch (blast.shape)
             {
-                case TileType.RocketHorizontal:
-                    Beam(new Vector2(-0.5f, at.y), new Vector2(boardWidth - 0.5f, at.y), color);
+                case BlastShape.Row:
+                    FlyRockets(at, true, boardWidth, boardHeight, spriteFor);
                     Shake(rocketShake);
                     break;
 
-                case TileType.RocketVertical:
-                    Beam(new Vector2(at.x, -0.5f), new Vector2(at.x, boardHeight - 0.5f), color);
+                case BlastShape.Column:
+                    FlyRockets(at, false, boardWidth, boardHeight, spriteFor);
                     Shake(rocketShake);
                     break;
 
-                case TileType.TNT:
-                    Ring(at, 3.4f, color);
+                case BlastShape.Cross:
+                    FlyRockets(at, true, boardWidth, boardHeight, spriteFor);
+                    FlyRockets(at, false, boardWidth, boardHeight, spriteFor);
+                    Ring(at, 2.5f, ColorFor(TileType.RocketHorizontal));
+                    Shake(rocketShake * 1.5f);
+                    break;
+
+                case BlastShape.WideCross:
+                    for (int i = -1; i <= 1; i++)
+                    {
+                        FlyRockets(at + Vector2.up * i, true, boardWidth, boardHeight, spriteFor);
+                        FlyRockets(at + Vector2.right * i, false, boardWidth, boardHeight, spriteFor);
+                    }
+                    Fireball(at, 4f);
+                    Shake(tntShake * 1.4f);
+                    break;
+
+                case BlastShape.Propeller:
+                    Ring(at, 2.2f, color);
+                    if (blast.target.HasValue) FlyPropeller(blast, spriteFor);
+                    break;
+
+                case BlastShape.Square:
+                    Fireball(at, 3.4f);
                     Shake(tntShake);
                     break;
 
-                case TileType.ColorBomb:
+                case BlastShape.BigSquare:
+                    Fireball(at, 8f);
+                    Ring(at, 5f, color);
+                    Shake(tntShake * 1.8f);
+                    break;
+
+                case BlastShape.Colour:
+                case BlastShape.ColourToPowerUps:
                     Ring(at, 2f, color);
-                    foreach (Vector2 target in targets) Beam(at, target, color, 0.3f);
                     Shake(colorBombShake);
+                    break;
+
+                case BlastShape.Board:
+                    float reach = 2.2f * Mathf.Max(boardWidth, boardHeight);
+                    Glow(at, reach * 0.8f, color);
+                    Ring(at, reach, Color.white);
+                    Ring(at, reach * 0.7f, color);
+                    Shake(tntShake * 2f);
                     break;
             }
 
-            Burst(at, type, true);
+            Burst(at, blast.type, true);
+        }
+
+        // A colour ball reaching out to one tile
+        public void Zap(Vector2 from, Vector2 to)
+        {
+            Beam(from, to, ColorFor(TileType.ColorBomb), 0.3f);
+            Ring(to, 1.6f, ColorFor(TileType.ColorBomb));
+        }
+
+        // Two rockets leave in opposite directions, as fast as BlastTimeline clears the tiles they pass
+        private void FlyRockets(Vector2 at, bool alongRow, int boardWidth, int boardHeight, System.Func<TileType, Sprite> spriteFor)
+        {
+            // The outer rows of a wide cross may lie off the board
+            if (at.x < 0f || at.y < 0f || at.x > boardWidth - 1f || at.y > boardHeight - 1f) return;
+
+            TileType type = alongRow ? TileType.RocketHorizontal : TileType.RocketVertical;
+            Vector2 direction = alongRow ? Vector2.right : Vector2.up;
+            float before = alongRow ? at.x : at.y;
+            float after = (alongRow ? boardWidth : boardHeight) - 1f - before;
+            Color color = ColorFor(type);
+
+            Beam(at - direction * (before + 0.5f), at + direction * (after + 0.5f), color);
+            Fly(spriteFor(type), at, direction, after + 1.5f, 0f);
+            Fly(spriteFor(type), at, -direction, before + 1.5f, 180f);
+        }
+
+        private void Fly(Sprite sprite, Vector2 from, Vector2 direction, float distance, float angle)
+        {
+            if (sprite == null) return;
+
+            SpriteRenderer rocket = TakeFlash();
+            rocket.sprite = sprite;
+            rocket.sortingOrder = sortingOrder + 3;
+            rocket.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+
+            Vector3 size = sprite.bounds.size;
+            float scale = 0.95f / Mathf.Max(size.x, size.y);
+            rocket.transform.localScale = new Vector3(scale, scale, 1f);
+
+            StartCoroutine(Fade(rocket, distance * BlastTimeline.RocketSpeed, t =>
+            {
+                Vector2 now = from + direction * (distance * t);
+                rocket.transform.position = new Vector3(now.x, now.y, -0.45f);
+            }, Color.white));
+        }
+
+        // Spins up off the board, swings over in an arc and comes down on its target, with its cargo under it
+        private void FlyPropeller(Blast blast, System.Func<TileType, Sprite> spriteFor)
+        {
+            Vector2 from = blast.position;
+            Vector2 to = blast.target.Value;
+            Vector2 side = Vector2.Perpendicular(to - from) * 0.18f;
+            float duration = BlastTimeline.FlightTime(blast.position, blast.target.Value);
+            float spin = duration * propellerSpin;
+
+            Glide(spriteFor(TileType.Propeller), from, to, side, duration, 1f, spin, 5);
+            if (blast.cargo != TileType.None) Glide(spriteFor(blast.cargo), from, to, side, duration, 0.75f, 0f, 4);
+
+            StartCoroutine(Later(duration, () =>
+            {
+                Ring(to, 1.8f, ColorFor(TileType.Propeller));
+                if (blast.cargo == TileType.None) Shake(rocketShake);
+            }));
+        }
+
+        private void Glide(Sprite sprite, Vector2 from, Vector2 to, Vector2 side, float duration, float size, float spin, int orderOffset)
+        {
+            if (sprite == null) return;
+
+            SpriteRenderer flyer = TakeFlash();
+            flyer.sprite = sprite;
+            flyer.sortingOrder = sortingOrder + orderOffset;
+            float fit = size / Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
+
+            StartCoroutine(Fade(flyer, duration, t =>
+            {
+                // Hangs for a moment, then goes; largest half way, as if nearer to the player
+                float gone = t * t * (3f - 2f * t);
+                float height = Mathf.Sin(Mathf.PI * t);
+                Vector2 now = Vector2.Lerp(from, to, gone) + side * height;
+
+                flyer.transform.position = new Vector3(now.x, now.y, -0.45f);
+                flyer.transform.rotation = Quaternion.Euler(0f, 0f, -spin * t);
+                float scale = fit * (1f + 0.45f * height);
+                flyer.transform.localScale = new Vector3(scale, scale, 1f);
+            }, Color.white, false));
+        }
+
+        private static IEnumerator Later(float seconds, System.Action action)
+        {
+            yield return new WaitForSeconds(seconds);
+            action();
+        }
+
+        // A white-hot middle inside an orange ball, and the shock wave running ahead of it
+        private void Fireball(Vector2 at, float size)
+        {
+            Glow(at, size * 1.3f, fireColor);
+            Glow(at, size * 0.7f, Color.white);
+            Ring(at, size * 1.25f, ColorFor(TileType.TNT));
         }
 
         // The level is won: a fountain of confetti in every tile colour
@@ -151,6 +294,7 @@ namespace Match3Engine.View
         private void BeamLayer(Vector2 from, Vector2 to, Color color, float thickness, int orderOffset)
         {
             SpriteRenderer flash = TakeFlash();
+            flash.sprite = softSprite;
             flash.sortingOrder = sortingOrder + 1 + orderOffset;
             Vector2 middle = (from + to) / 2f;
             Vector2 span = to - from;
@@ -166,10 +310,23 @@ namespace Match3Engine.View
             }, color));
         }
 
+        // A soft ball of light that swells and fades
+        private void Glow(Vector2 at, float size, Color color)
+        {
+            Grow(softSprite, at, size, color, 1);
+        }
+
+        // A thin circle running outwards
         private void Ring(Vector2 at, float size, Color color)
         {
+            Grow(ringSprite, at, size, color, 2);
+        }
+
+        private void Grow(Sprite sprite, Vector2 at, float size, Color color, int orderOffset)
+        {
             SpriteRenderer flash = TakeFlash();
-            flash.sortingOrder = sortingOrder + 1;
+            flash.sprite = sprite;
+            flash.sortingOrder = sortingOrder + orderOffset;
             flash.transform.position = new Vector3(at.x, at.y, -0.4f);
             flash.transform.rotation = Quaternion.identity;
 
@@ -180,14 +337,14 @@ namespace Match3Engine.View
             }, color));
         }
 
-        private IEnumerator Fade(SpriteRenderer flash, float duration, System.Action<float> shape, Color color)
+        private IEnumerator Fade(SpriteRenderer flash, float duration, System.Action<float> shape, Color color, bool fades = true)
         {
             flash.gameObject.SetActive(true);
 
             for (float t = 0f; t < 1f; t += Time.deltaTime / duration)
             {
                 shape(t);
-                flash.color = new Color(color.r, color.g, color.b, 1f - Ease.InCubic(t));
+                flash.color = new Color(color.r, color.g, color.b, fades ? 1f - Ease.InCubic(t) : 1f);
                 yield return null;
             }
 
@@ -219,7 +376,6 @@ namespace Match3Engine.View
             GameObject go = new GameObject("Flash");
             go.transform.SetParent(transform, false);
             SpriteRenderer renderer = go.AddComponent<SpriteRenderer>();
-            renderer.sprite = softSprite;
             renderer.sharedMaterial = spriteMaterial;
             renderer.sortingOrder = sortingOrder;
             go.SetActive(false);
@@ -239,10 +395,9 @@ namespace Match3Engine.View
 
         // ---------- Made once at start-up ----------
 
-        // A white blob with soft edges, one unit across, used for particles and flashes
-        private static Sprite CreateSoftSprite()
+        // A white round shape one unit across, see-through as told by the distance from its middle (1 at the edge)
+        private static Sprite CreateSprite(int size, System.Func<float, float> alphaAt)
         {
-            const int size = 64;
             Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
             texture.wrapMode = TextureWrapMode.Clamp;
 
@@ -252,8 +407,7 @@ namespace Match3Engine.View
                 {
                     float dx = (x + 0.5f) / size * 2f - 1f;
                     float dy = (y + 0.5f) / size * 2f - 1f;
-                    float alpha = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
-                    texture.SetPixel(x, y, new Color(1f, 1f, 1f, alpha * alpha));
+                    texture.SetPixel(x, y, new Color(1f, 1f, 1f, alphaAt(Mathf.Sqrt(dx * dx + dy * dy))));
                 }
             }
 

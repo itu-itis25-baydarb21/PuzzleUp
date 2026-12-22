@@ -25,6 +25,16 @@ namespace Match3Engine.View
         private const float landSquash = 0.82f;
         private const float wobbleDuration = 0.22f;
         private const float wobbleAngle = 14f;
+        private const float chargeDuration = 0.5f;
+        private const float chargeScale = 1.35f;
+        private const float hintDuration = 1.1f;
+        private const float hintScale = 0.1f;
+        private const float hintReach = 0.2f;
+        private const float breathScale = 0.05f;
+        private const float breathSpeed = 3.5f;
+
+        // Power-ups breathe while they wait, so they stand out from the plain tiles
+        private bool breathes;
 
         // The scale that makes the current sprite fill its slot; every effect returns to it
         private Vector3 baseScale = Vector3.one;
@@ -40,6 +50,7 @@ namespace Match3Engine.View
         public void UpdateVisuals(TileType type, Sprite sprite)
         {
             StopFeel();
+            breathes = TileTypes.IsPowerUp(type);
 
             if (type == TileType.None || sprite == null)
             {
@@ -112,7 +123,46 @@ namespace Match3Engine.View
         public void PopOut()
         {
             StopFeel();
+            breathes = false;
             feelRoutine = StartCoroutine(PopOutRoutine());
+        }
+
+        // Plays a feel animation and notes when it is over
+        private IEnumerator Feel(IEnumerator animation)
+        {
+            yield return animation;
+            feelRoutine = null;
+        }
+
+        // A colour ball working: swells while it shakes faster and faster
+        public void Charge()
+        {
+            StopFeel();
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(chargeDuration, t =>
+            {
+                transform.localScale = baseScale * Mathf.Lerp(1f, chargeScale, t);
+                transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(t * t * Mathf.PI * 12f) * wobbleAngle);
+            }, t => t)));
+        }
+
+        // Part of a move the player is shown: swells twice, and the tile to drag leans the way it should go
+        public void Beckon(Vector2 towards)
+        {
+            StopFeel();
+            StopSlide();
+
+            Vector3 home = new Vector3(targetPosition.x, targetPosition.y, transform.position.z);
+            Vector3 lean = new Vector3(towards.x, towards.y, 0f) * hintReach;
+
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(hintDuration, t => transform.localScale = baseScale * (1f + hintScale * Wave(t)), t => t)));
+            slideRoutine = StartCoroutine(Ease.Tween(hintDuration, t => transform.position = home + lean * Wave(t), t => t));
+        }
+
+        // Up and back down, twice
+        private static float Wave(float t)
+        {
+            float wave = Mathf.Sin(t * Mathf.PI * 2f);
+            return wave * wave;
         }
 
         private IEnumerator PopOutRoutine()
@@ -130,18 +180,18 @@ namespace Match3Engine.View
         public void PopIn()
         {
             StopFeel();
-            feelRoutine = StartCoroutine(Ease.Tween(popInDuration, t => transform.localScale = Vector3.LerpUnclamped(Vector3.zero, baseScale, t), Ease.OutBack));
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(popInDuration, t => transform.localScale = Vector3.LerpUnclamped(Vector3.zero, baseScale, t), Ease.OutBack)));
         }
 
         // Hit but not broken, as a strong crate: a short shake
         public void Wobble()
         {
             StopFeel();
-            feelRoutine = StartCoroutine(Ease.Tween(wobbleDuration, t =>
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(wobbleDuration, t =>
             {
                 float angle = Mathf.Sin(t * Mathf.PI * 4f) * wobbleAngle * (1f - t);
                 transform.localRotation = Quaternion.Euler(0f, 0f, angle);
-            }, t => t));
+            }, t => t)));
         }
 
         private void StopSlide()
@@ -160,7 +210,11 @@ namespace Match3Engine.View
 
         private void Update()
         {
-            if (!IsDropping) return;
+            if (!IsDropping)
+            {
+                if (breathes && feelRoutine == null) transform.localScale = baseScale * (1f + breathScale * Mathf.Sin(Time.time * breathSpeed));
+                return;
+            }
 
             dropSpeed = Mathf.Min(dropSpeed + dropAcceleration * Time.deltaTime, maxDropSpeed);
             float travel = dropSpeed * Time.deltaTime;
@@ -201,7 +255,7 @@ namespace Match3Engine.View
 
             StopFeel();
             Vector3 squashed = new Vector3(baseScale.x * (2f - landSquash), baseScale.y * landSquash, 1f);
-            feelRoutine = StartCoroutine(Ease.Tween(landSquashDuration, t => transform.localScale = Vector3.LerpUnclamped(squashed, baseScale, t), Ease.OutBack));
+            feelRoutine = StartCoroutine(Feel(Ease.Tween(landSquashDuration, t => transform.localScale = Vector3.LerpUnclamped(squashed, baseScale, t), Ease.OutBack)));
         }
     }
 }

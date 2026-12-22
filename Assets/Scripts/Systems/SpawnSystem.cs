@@ -30,7 +30,7 @@ namespace Match3Engine.Systems
             return randomType;
         }
 
-        // Deals random tiles over the whole board, never placing a third tile in a row.
+        // Deals random tiles over the whole board, never completing three in a row or four in a square.
         // Used for the starting board so the level does not begin with free matches.
         // Crates and holes already on the board are left where they are.
         public void FillWithoutMatches()
@@ -49,7 +49,9 @@ namespace Match3Engine.Systems
                         bool completesRow = board.GetTile(x - 1, y) == type && board.GetTile(x - 2, y) == type;
                         bool completesColumn = board.GetTile(x, y - 1) == type && board.GetTile(x, y - 2) == type;
 
-                        if (!completesRow && !completesColumn) candidates.Add(type);
+                        bool completesSquare = board.GetTile(x - 1, y) == type && board.GetTile(x, y - 1) == type && board.GetTile(x - 1, y - 1) == type;
+
+                        if (!completesRow && !completesColumn && !completesSquare) candidates.Add(type);
                     }
 
                     // With only one or two colours there may be no safe choice, so I take any

@@ -1,8 +1,10 @@
 using Match3Engine.Simulation;
+using Match3Engine.Systems;
 using Match3Engine.View;
 using UnityEngine;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Match3Engine.Core
 {
@@ -55,9 +57,21 @@ namespace Match3Engine.Core
         public GameAudio sounds;
         public TileSpriteMapping[] tileSprites;
 
+        private HintTimer hints;
+
+        // Whether a move is pointed out after a while without one; for people, not for bots
+        public bool ShowHints
+        {
+            get { return hints.enabled; }
+            set { hints.enabled = value; }
+        }
+
         private void Awake()
         {
             if (sounds == null) sounds = gameObject.AddComponent<GameAudio>();
+
+            hints = gameObject.AddComponent<HintTimer>();
+            hints.Watch(this);
         }
 
         private void Start()
@@ -219,46 +233,10 @@ namespace Match3Engine.Core
         // cascade counts the steps of one move from 0, so each chain reaction can sound a little higher
         private IEnumerator PlayStepRoutine(CascadeStep step, int cascade)
         {
-            foreach (PlacedTile powerUp in step.activated) sounds.PowerUp(powerUp.type);
+            if (step.activated.Count > 0) yield return PlayBlastsRoutine(step, cascade);
+            else ShowDestruction(step, cascade);
 
-            // Power-ups go off first, each with its own effect, a beat before the tiles pop
-            if (step.activated.Count > 0 && effects != null)
-            {
-                List<Vector2> targets = new List<Vector2>();
-                foreach (PlacedTile tile in step.destroyed) targets.Add(tile.position);
-
-                foreach (PlacedTile powerUp in step.activated)
-                    effects.PowerUp(powerUp.position, powerUp.type, simulation.Board.Width, simulation.Board.Height, targets);
-
-                yield return new WaitForSeconds(0.12f);
-            }
-
-            foreach (PlacedTile tile in step.destroyed)
-            {
-                Progress.Collect(tile.type);
-            }
-            foreach (Vector2Int slot in step.iceBroken)
-            {
-                Progress.Collect(TileType.Ice);
-            }
-            levelHud.Refresh(Progress);
-
-            if (step.destroyed.Count > 0) sounds.Match(cascade);
-            if (step.damaged.Count > 0 || step.chainsBroken.Count > 0) sounds.CrateHit();
-
-            boardView.ClearTiles(step.destroyed);
             boardView.ShowNewPowerUps(step.specials, GetSpriteForType);
-            boardView.HitCrates(step.damaged, GetSpriteForType);
-            boardView.ClearIce(step.iceBroken);
-            boardView.ClearChains(step.chainsBroken);
-
-            if (effects != null)
-            {
-                foreach (PlacedTile tile in step.destroyed) effects.Burst(tile.position, tile.type);
-                foreach (PlacedTile crate in step.damaged) effects.Burst(crate.position, TileType.Crate);
-                foreach (Vector2Int slot in step.iceBroken) effects.Burst(slot, TileType.Ice);
-                foreach (Vector2Int slot in step.chainsBroken) effects.Burst(slot, TileType.Chain);
-            }
             yield return new WaitForSeconds(0.2f);
 
             boardView.PlayRefill(step.refill, GetSpriteForType);
@@ -266,6 +244,110 @@ namespace Match3Engine.Core
             // Waiting for every tile to land before I show the next cascade
             yield return new WaitUntil(() => !boardView.IsDropping);
             yield return new WaitForSeconds(0.1f);
+        }
+
+        // Plays an explosion out over time: rockets fly, a colour ball turns its tiles one by one, and
+        // every slot goes the moment something reaches it
+        private IEnumerator PlayBlastsRoutine(CascadeStep step, int cascade)
+        {
+            BlastTimeline timeline = new BlastTimeline(step.activated);
+            List<KeyValuePair<float, System.Action>> moments = new List<KeyValuePair<float, System.Action>>();
+
+            for (int i = 0; i < step.activated.Count; i++)
+            {
+                Blast blast = step.activated[i];
+                moments.Add(new KeyValuePair<float, System.Action>(timeline.starts[i], () => ShowBlast(blast)));
+
+                float turnsAt;
+                if (timeline.turns.TryGetValue(blast, out turnsAt))
+                {
+                    Vector2Int ball = step.activated[0].position;
+                    moments.Add(new KeyValuePair<float, System.Action>(turnsAt, () =>
+                    {
+                        if (effects != null) effects.Zap(ball, blast.position);
+                        boardView.ShowNewPowerUps(new List<PlacedTile> { new PlacedTile(blast.position, blast.type) }, GetSpriteForType);
+                    }));
+                }
+
+                if (blast.shape == BlastShape.Colour && effects != null)
+                {
+                    // The ball reaches out to each of its tiles just before it goes
+                    for (int s = 1; s < blast.slots.Count; s++)
+                    {
+                        Vector2Int target = blast.slots[s];
+                        moments.Add(new KeyValuePair<float, System.Action>(timeline.reached[target] - 0.06f, () => effects.Zap(blast.position, target)));
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<Vector2Int, CascadeStep> slot in SplitBySlot(step))
+            {
+                CascadeStep part = slot.Value;
+                moments.Add(new KeyValuePair<float, System.Action>(timeline.reached[slot.Key], () => ShowDestruction(part, cascade)));
+            }
+
+            // OrderBy keeps the order of moments that fall together: an explosion first, then what it hits
+            moments = moments.OrderBy(moment => moment.Key).ToList();
+
+            float clock = 0f;
+            int next = 0;
+            while (true)
+            {
+                while (next < moments.Count && moments[next].Key <= clock) moments[next++].Value();
+                if (next >= moments.Count) yield break;
+
+                yield return null;
+                clock += Time.deltaTime;
+            }
+        }
+
+        private void ShowBlast(Blast blast)
+        {
+            sounds.PowerUp(blast.type);
+            if (blast.shape == BlastShape.Colour || blast.shape == BlastShape.ColourToPowerUps) boardView.Charge(blast.position);
+            if (effects != null) effects.Explode(blast, simulation.Board.Width, simulation.Board.Height, GetSpriteForType);
+        }
+
+        // One small step per slot, so that each can be shown at its own moment
+        private static Dictionary<Vector2Int, CascadeStep> SplitBySlot(CascadeStep step)
+        {
+            Dictionary<Vector2Int, CascadeStep> parts = new Dictionary<Vector2Int, CascadeStep>();
+
+            System.Func<Vector2Int, CascadeStep> partFor = slot =>
+            {
+                CascadeStep part;
+                if (!parts.TryGetValue(slot, out part)) parts[slot] = part = new CascadeStep();
+                return part;
+            };
+
+            foreach (PlacedTile tile in step.destroyed) partFor(tile.position).destroyed.Add(tile);
+            foreach (PlacedTile crate in step.damaged) partFor(crate.position).damaged.Add(crate);
+            foreach (Vector2Int slot in step.iceBroken) partFor(slot).iceBroken.Add(slot);
+            foreach (Vector2Int slot in step.chainsBroken) partFor(slot).chainsBroken.Add(slot);
+
+            return parts;
+        }
+
+        // Tiles pop, crates crack, ice and chains break, and the goals count down
+        private void ShowDestruction(CascadeStep step, int cascade)
+        {
+            foreach (PlacedTile tile in step.destroyed) Progress.Collect(tile.type);
+            foreach (Vector2Int slot in step.iceBroken) Progress.Collect(TileType.Ice);
+            levelHud.Refresh(Progress);
+
+            if (step.destroyed.Count > 0) sounds.Match(cascade);
+            if (step.damaged.Count > 0 || step.chainsBroken.Count > 0) sounds.CrateHit();
+
+            boardView.ClearTiles(step.destroyed);
+            boardView.HitCrates(step.damaged, GetSpriteForType);
+            boardView.ClearIce(step.iceBroken);
+            boardView.ClearChains(step.chainsBroken);
+
+            if (effects == null) return;
+            foreach (PlacedTile tile in step.destroyed) effects.Burst(tile.position, tile.type);
+            foreach (PlacedTile crate in step.damaged) effects.Burst(crate.position, TileType.Crate);
+            foreach (Vector2Int slot in step.iceBroken) effects.Burst(slot, TileType.Ice);
+            foreach (Vector2Int slot in step.chainsBroken) effects.Burst(slot, TileType.Chain);
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Serialization;
 using Match3Engine.Core;
 using Match3Engine.Studio;
 
@@ -10,7 +11,10 @@ namespace Match3Engine.Playtest
 {
     // A ready-made playtest for one participant: the same set of test levels for everyone, in an order
     // that rotates from one participant to the next, with two survey questions after each level.
-    // Hand the device over after pressing Start playtest; nothing else needs touching.
+    // Hand the device over after pressing User test; nothing else needs touching. The published page
+    // opens on the test by itself. Everything a participant reads is in Turkish.
+    // Runs after the studio, whose own Start shows the studio screen.
+    [DefaultExecutionOrder(100)]
     public class PlaytestSession : MonoBehaviour
     {
         [Header("Game")]
@@ -35,8 +39,9 @@ namespace Match3Engine.Playtest
         [SerializeField] private TMP_Text surveyTitle;
         [Tooltip("Five buttons, 1 to 5, for 'How hard was it?'")]
         [SerializeField] private UnityEngine.UI.Button[] difficultyButtons;
-        [Tooltip("Five buttons, 1 to 5, for 'How much fun was it?'")]
-        [SerializeField] private UnityEngine.UI.Button[] funButtons;
+        [Tooltip("Five buttons, 1 to 5, for 'Would you play another level like this?'")]
+        [FormerlySerializedAs("funButtons")]
+        [SerializeField] private UnityEngine.UI.Button[] playAgainButtons;
         [SerializeField] private UnityEngine.UI.Button nextButton;
 
         [SerializeField] private GameObject thanksPanel;
@@ -57,7 +62,10 @@ namespace Match3Engine.Playtest
         private int current;
         private string currentOutcome;
         private int difficulty;
-        private int fun;
+        private int playAgain;
+
+        // The page was opened as a test, with no studio to go back to
+        private bool testOnly;
 
         private void Awake()
         {
@@ -69,7 +77,7 @@ namespace Match3Engine.Playtest
 #if UNITY_WEBGL && !UNITY_EDITOR
             // In a browser the file leaves the device, so the button says so
             TMP_Text saveLabel = saveButton.GetComponentInChildren<TMP_Text>();
-            if (saveLabel != null) saveLabel.text = "Send my answers";
+            if (saveLabel != null) saveLabel.text = "Cevaplarımı gönder";
 #endif
 
             for (int i = 0; i < difficultyButtons.Length; i++)
@@ -77,10 +85,10 @@ namespace Match3Engine.Playtest
                 int value = i + 1;
                 difficultyButtons[i].onClick.AddListener(() => { difficulty = value; ShowAnswers(); });
             }
-            for (int i = 0; i < funButtons.Length; i++)
+            for (int i = 0; i < playAgainButtons.Length; i++)
             {
                 int value = i + 1;
-                funButtons[i].onClick.AddListener(() => { fun = value; ShowAnswers(); });
+                playAgainButtons[i].onClick.AddListener(() => { playAgain = value; ShowAnswers(); });
             }
 
             playtest.Finished += OnLevelFinished;
@@ -88,6 +96,23 @@ namespace Match3Engine.Playtest
             introPanel.SetActive(false);
             surveyPanel.SetActive(false);
             thanksPanel.SetActive(false);
+        }
+
+        private void Start()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            testOnly = OpensOnTheTest(Application.absoluteURL);
+            if (testOnly) Open();
+#endif
+        }
+
+        // The published page is for participants, so it goes straight to the test: those who first saw
+        // the studio played other levels before it. "?studio" in the link still opens the whole game.
+        public static bool OpensOnTheTest(string address)
+        {
+            int query = (address ?? "").IndexOf('?');
+            if (query < 0) return true;
+            return System.Array.IndexOf(address.Substring(query + 1).Split('&'), "studio") < 0;
         }
 
         // The order participant n plays the levels in: the list turned round by n - 1 places,
@@ -116,11 +141,12 @@ namespace Match3Engine.Playtest
             current = 0;
 
             studio.HideAll();
-            introText.text = "Participant " + participant + "\n\n"
-                + "You will play " + order.Count + " short levels.\n"
-                + "Swipe to swap two tiles. Tap a rocket, TNT or colour ball to fire it.\n"
-                + "Collect what the top bar asks for before the moves run out.\n\n"
-                + "After each level there are two quick questions.";
+            playtest.SetTurkish(true);
+            introText.text = "Katılımcı " + participant + "\n\n"
+                + order.Count + " kısa bölüm oynayacaksın.\n"
+                + "İki taşın yerini değiştirmek için kaydır. Roket, TNT, pervane ve renk topunu çalıştırmak için üstüne dokun.\n"
+                + "Hamlelerin bitmeden yukarıda istenenleri topla.\n\n"
+                + "Her bölümden sonra iki kısa soru var. Dürüst cevap ver, düşük puan da işimize yarar.";
             introPanel.SetActive(true);
         }
 
@@ -135,15 +161,16 @@ namespace Match3Engine.Playtest
                 editButton.SetActive(true);
 #if UNITY_WEBGL && !UNITY_EDITOR
                 thanksText.text = PlaytestExport.SendsAutomatically
-                    ? "That was the last level.\n\nYour answers have been sent. You can close this page."
+                    ? "Son bölümü de bitirdin.\n\nCevapların gönderildi. Bu sayfayı kapatabilirsin."
                     : PlaytestExport.OnTouchDevice
-                        ? "That was the last level.\n\nPlease press Send my answers and send the file with WhatsApp or Mail."
-                        : "That was the last level.\n\nPlease press Send my answers and send the downloaded file back.";
+                        ? "Son bölümü de bitirdin.\n\nLütfen Cevaplarımı gönder'e bas ve dosyayı WhatsApp ya da Mail ile gönder."
+                        : "Son bölümü de bitirdin.\n\nLütfen Cevaplarımı gönder'e bas ve inen dosyayı bize geri gönder.";
                 // With automatic sending the file is only a spare copy
                 saveButton.gameObject.SetActive(!PlaytestExport.SendsAutomatically);
 #else
-                thanksText.text = "That was the last level.\n\nYour answers are saved on this computer.";
+                thanksText.text = "Son bölümü de bitirdin.\n\nCevapların bu bilgisayara kaydedildi.";
 #endif
+                finishButton.gameObject.SetActive(!testOnly);
                 thanksPanel.SetActive(true);
                 return;
             }
@@ -168,8 +195,8 @@ namespace Match3Engine.Playtest
 
             playtest.End();
             difficulty = 0;
-            fun = 0;
-            surveyTitle.text = "Level " + (current + 1) + " of " + order.Count;
+            playAgain = 0;
+            surveyTitle.text = "Bölüm " + (current + 1) + " / " + order.Count;
             ShowAnswers();
             surveyPanel.SetActive(true);
         }
@@ -178,15 +205,15 @@ namespace Match3Engine.Playtest
         {
             for (int i = 0; i < difficultyButtons.Length; i++)
                 difficultyButtons[i].image.color = i + 1 == difficulty ? chosenColor : answerColor;
-            for (int i = 0; i < funButtons.Length; i++)
-                funButtons[i].image.color = i + 1 == fun ? chosenColor : answerColor;
+            for (int i = 0; i < playAgainButtons.Length; i++)
+                playAgainButtons[i].image.color = i + 1 == playAgain ? chosenColor : answerColor;
 
-            nextButton.interactable = difficulty > 0 && fun > 0;
+            nextButton.interactable = difficulty > 0 && playAgain > 0;
         }
 
         private void SubmitSurvey()
         {
-            if (difficulty == 0 || fun == 0) return;
+            if (difficulty == 0 || playAgain == 0) return;
 
             LevelData level = order[current];
             PlaytestLog.AppendSurvey(new SurveyRecord
@@ -199,7 +226,7 @@ namespace Match3Engine.Playtest
                 position = current + 1,
                 outcome = currentOutcome,
                 difficulty = difficulty,
-                fun = fun
+                playAgain = playAgain
             });
             PlaytestExport.Submit();
 
@@ -246,6 +273,7 @@ namespace Match3Engine.Playtest
         {
             thanksPanel.SetActive(false);
             order.Clear();
+            playtest.SetTurkish(false);
             studio.Show();
         }
     }

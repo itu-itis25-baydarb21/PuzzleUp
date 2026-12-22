@@ -29,6 +29,10 @@ namespace Match3Engine.View
         [Tooltip("Scales in when the level ends. Usually the result text's own object.")]
         [SerializeField] private RectTransform resultBanner;
 
+        // What the banner says, so a user test can show it in the participants' language
+        public string WonText { get; set; } = "Level Complete!";
+        public string LostText { get; set; } = "Out of Moves";
+
         private class GoalItem
         {
             public TileType type;
@@ -141,8 +145,8 @@ namespace Match3Engine.View
             bool ended = progress.State != LevelState.Playing;
             resultPanel.SetActive(ended);
 
-            if (progress.State == LevelState.Won) resultText.text = "Level Complete!";
-            else if (progress.State == LevelState.Lost) resultText.text = "Out of Moves";
+            if (progress.State == LevelState.Won) resultText.text = WonText;
+            else if (progress.State == LevelState.Lost) resultText.text = LostText;
 
             // The banner pops in once, the moment the level ends
             if (ended && shownState == LevelState.Playing && resultBanner != null && isActiveAndEnabled)

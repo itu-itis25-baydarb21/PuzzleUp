@@ -9,6 +9,18 @@ namespace Match3Engine.Systems
     {
         public HashSet<Vector2Int> matchedTiles = new HashSet<Vector2Int>();
         public Dictionary<Vector2Int, TileType> specialsToCreate = new Dictionary<Vector2Int, TileType>();
+
+        // The power-ups that went off, in order; a match has none
+        public List<Blast> blasts = new List<Blast>();
+
+        // How many separate blasts reached a slot. A strong crate loses a layer for each.
+        public Dictionary<Vector2Int, int> hits = new Dictionary<Vector2Int, int>();
+
+        public int HitsOn(Vector2Int slot)
+        {
+            int count;
+            return hits.TryGetValue(slot, out count) ? count : 1;
+        }
     }
 
     public class MatchSystem
@@ -25,7 +37,7 @@ namespace Match3Engine.Systems
             return type >= TileType.Red && type <= TileType.Pink;
         }
 
-        // Quick local check: is this tile part of a line of 3 or more?
+        // Quick local check: is this tile part of a line of 3 or more, or of a 2x2 square?
         public bool HasMatchAt(Vector2Int pos)
         {
             TileType type = board.GetTile(pos.x, pos.y);
@@ -39,13 +51,51 @@ namespace Match3Engine.Systems
             int vertical = 1;
             for (int y = pos.y - 1; board.GetTile(pos.x, y) == type; y--) vertical++;
             for (int y = pos.y + 1; board.GetTile(pos.x, y) == type; y++) vertical++;
-            return vertical >= 3;
+            if (vertical >= 3) return true;
+
+            for (int dx = -1; dx <= 1; dx += 2)
+                for (int dy = -1; dy <= 1; dy += 2)
+                    if (board.GetTile(pos.x + dx, pos.y) == type && board.GetTile(pos.x, pos.y + dy) == type && board.GetTile(pos.x + dx, pos.y + dy) == type) return true;
+
+            return false;
+        }
+
+        // Tiles of one colour that go together: lines and squares that touch are one group
+        private class Group
+        {
+            public HashSet<Vector2Int> slots = new HashSet<Vector2Int>();
+            public int longestLine;
+            public bool horizontal;
+            public bool vertical;
+            public bool square;
+
+            public void Join(Group other)
+            {
+                slots.UnionWith(other.slots);
+                longestLine = Mathf.Max(longestLine, other.longestLine);
+                horizontal |= other.horizontal;
+                vertical |= other.vertical;
+                square |= other.square;
+            }
+
+            // The power-up this shape makes, the strongest first
+            public TileType PowerUp()
+            {
+                if (longestLine >= 5) return TileType.ColorBomb;
+                if (horizontal && vertical) return TileType.TNT; // L, T or cross
+
+                // As in Candy Crush and Royal Match, the rocket points across the match:
+                // four in a row make a rocket that clears a column, four in a column one that clears a row
+                if (longestLine == 4) return horizontal ? TileType.RocketVertical : TileType.RocketHorizontal;
+
+                return square ? TileType.Propeller : TileType.None;
+            }
         }
 
         public MatchResult FindMatches(Vector2Int swapPosA, Vector2Int swapPosB)
         {
             MatchResult result = new MatchResult();
-            List<HashSet<Vector2Int>> matchGroups = new List<HashSet<Vector2Int>>();
+            List<Group> matchGroups = new List<Group>();
 
             //for finding horizontal matches
             for (int y = 0; y < board.Height; y++)
@@ -57,7 +107,7 @@ namespace Match3Engine.Systems
 
                     if (board.GetTile(x + 1, y) == current && board.GetTile(x + 2, y) == current)
                     {
-                        HashSet<Vector2Int> group = new HashSet<Vector2Int> {
+                        HashSet<Vector2Int> slots = new HashSet<Vector2Int> {
                             new Vector2Int(x, y), new Vector2Int(x + 1, y), new Vector2Int(x + 2, y)
                         };
 
@@ -65,10 +115,10 @@ namespace Match3Engine.Systems
                         int nextX = x + 3;
                         while (nextX < board.Width && board.GetTile(nextX, y) == current)
                         {
-                            group.Add(new Vector2Int(nextX, y));
+                            slots.Add(new Vector2Int(nextX, y));
                             nextX++;
                         }
-                        matchGroups.Add(group);
+                        matchGroups.Add(new Group { slots = slots, longestLine = slots.Count, horizontal = true });
                         x = nextX - 1;
                     }
                 }
@@ -84,19 +134,35 @@ namespace Match3Engine.Systems
 
                     if (board.GetTile(x, y + 1) == current && board.GetTile(x, y + 2) == current)
                     {
-                        HashSet<Vector2Int> group = new HashSet<Vector2Int> {
+                        HashSet<Vector2Int> slots = new HashSet<Vector2Int> {
                             new Vector2Int(x, y), new Vector2Int(x, y + 1), new Vector2Int(x, y + 2)
                         };
 
                         int nextY = y + 3;
                         while (nextY < board.Height && board.GetTile(x, nextY) == current)
                         {
-                            group.Add(new Vector2Int(x, nextY));
+                            slots.Add(new Vector2Int(x, nextY));
                             nextY++;
                         }
-                        matchGroups.Add(group);
+                        matchGroups.Add(new Group { slots = slots, longestLine = slots.Count, vertical = true });
                         y = nextY - 1;
                     }
+                }
+            }
+
+            //for finding 2x2 squares
+            for (int x = 0; x < board.Width - 1; x++)
+            {
+                for (int y = 0; y < board.Height - 1; y++)
+                {
+                    TileType current = board.GetTile(x, y);
+                    if (!IsBaseColor(current)) continue;
+                    if (board.GetTile(x + 1, y) != current || board.GetTile(x, y + 1) != current || board.GetTile(x + 1, y + 1) != current) continue;
+
+                    HashSet<Vector2Int> slots = new HashSet<Vector2Int> {
+                        new Vector2Int(x, y), new Vector2Int(x + 1, y), new Vector2Int(x, y + 1), new Vector2Int(x + 1, y + 1)
+                    };
+                    matchGroups.Add(new Group { slots = slots, square = true });
                 }
             }
 
@@ -109,9 +175,9 @@ namespace Match3Engine.Systems
                 {
                     for (int j = i + 1; j < matchGroups.Count; j++)
                     {
-                        if (matchGroups[i].Overlaps(matchGroups[j]))
+                        if (matchGroups[i].slots.Overlaps(matchGroups[j].slots))
                         {
-                            matchGroups[i].UnionWith(matchGroups[j]);
+                            matchGroups[i].Join(matchGroups[j]);
                             matchGroups.RemoveAt(j);
                             merged = true;
                             break;
@@ -121,35 +187,13 @@ namespace Match3Engine.Systems
                 }
             } while (merged);
 
-            //analyze the groups and determine the special groups (L and T)
-            foreach (var group in matchGroups)
+            //every group is destroyed, and some shapes leave a power-up behind
+            foreach (Group shape in matchGroups)
             {
+                HashSet<Vector2Int> group = shape.slots;
                 result.matchedTiles.UnionWith(group);
 
-                int minX = group.Min(p => p.x);
-                int maxX = group.Max(p => p.x);
-                int minY = group.Min(p => p.y);
-                int maxY = group.Max(p => p.y);
-
-                int width = maxX - minX + 1;
-                int height = maxY - minY + 1;
-                int count = group.Count;
-
-                TileType specialType = TileType.None;
-
-                //merge rules
-                if (count >= 5)
-                {
-                    if (width >= 5 || height >= 5) specialType = TileType.ColorBomb; // 5 union for color bomb
-                    else specialType = TileType.TNT; // L or T union (in 3x3 area)
-                }
-                else if (count == 4)
-                {
-                    // As in Candy Crush and Royal Match, the rocket points across the match:
-                    // four in a row make a rocket that clears a column, four in a column one that clears a row
-                    if (width == 4) specialType = TileType.RocketVertical;
-                    else if (height == 4) specialType = TileType.RocketHorizontal;
-                }
+                TileType specialType = shape.PowerUp();
 
                 if (specialType != TileType.None)
                 {
